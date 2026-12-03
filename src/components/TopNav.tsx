@@ -22,6 +22,7 @@ import {
   VisualizerFrame,
 } from '../engine/types';
 import { getLanguageConfig, LANGUAGES } from '../engine';
+import { AboutSection } from './AboutSection';
 
 interface TopNavProps {
   language: LanguageId;
@@ -265,7 +266,7 @@ export const TopNav: React.FC<TopNavProps> = ({
         <div
           role="dialog"
           aria-label="Sandbox Settings"
-          className="absolute right-2 sm:right-4 top-14 w-[min(22rem,calc(100vw-1rem))] rounded-xl border border-[#1E293B] bg-[#0F1624] shadow-2xl p-4 z-50 space-y-3.5 max-h-[calc(100vh-4.5rem)] overflow-y-auto"
+          className="absolute right-2 sm:right-4 top-14 w-[min(25rem,calc(100vw-1rem))] rounded-xl border border-[#1E293B] bg-[#0F1624] shadow-2xl p-4 z-50 space-y-3.5 max-h-[calc(100vh-4.5rem)] overflow-y-auto"
         >
           <div className="flex items-center justify-between border-b border-[#1E293B] pb-2">
             <span className="font-mono text-xs font-bold uppercase tracking-wider text-cyan-300">
@@ -408,6 +409,8 @@ export const TopNav: React.FC<TopNavProps> = ({
               </div>
             </div>
           </div>
+
+          <AboutSection />
         </div>
       )}
     </header>
