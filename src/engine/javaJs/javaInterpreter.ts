@@ -9,8 +9,9 @@ import {
   VisualizerTraceResult,
 } from '../types';
 import { StdoutBuffer } from '../utils/stdoutBuffer';
+import { InvalidStdinError, NeedsInputSignal, StdinStream } from '../utils/stdinBuffer';
 
-const MAX_STEPS = 400;
+const MAX_STEPS = 2000;
 
 interface JToken {
   type: 'KEYWORD' | 'IDENT' | 'NUMBER' | 'STRING' | 'CHAR' | 'OP' | 'PUNCT' | 'EOF';
@@ -229,7 +230,8 @@ class JParser {
   }
   private check(val: string, type?: JToken['type']): boolean {
     const t = this.peek();
-    if (type && t.type !== type) return false;
+    if (type) return t.type === type && t.value === val;
+    if (t.type === 'STRING' || t.type === 'CHAR' || t.type === 'NUMBER') return false;
     return t.value === val;
   }
   private match(val: string): boolean {
@@ -272,6 +274,13 @@ class JParser {
     const topStmts: JStmt[] = [];
 
     while (this.peek().type !== 'EOF') {
+      if (this.check('import') || this.check('package')) {
+        while (this.peek().type !== 'EOF' && !this.check(';')) {
+          this.advance();
+        }
+        this.expect(';');
+        continue;
+      }
       if (this.check('public') || this.check('private') || this.check('class')) {
         let isClass = this.check('class');
         if (!isClass && (this.peek(1).value === 'class')) isClass = true;
@@ -624,6 +633,7 @@ interface JFrame {
 
 class JavaTracer {
   private sourceLines: string[];
+  private stdin: StdinStream;
   private classes: Map<string, JClassDef>;
   private mainClass?: JClassDef;
   private stackFrames: JFrame[] = [];
@@ -640,8 +650,9 @@ class JavaTracer {
   private cachedDiagnosticsLen = -1;
   private cachedDiagnosticsSnapshot: Diagnostic[] = [];
 
-  constructor(source: string, classes: Map<string, JClassDef>) {
+  constructor(source: string, classes: Map<string, JClassDef>, stdinInput = '') {
     this.sourceLines = source.split(/\r?\n/);
+    this.stdin = new StdinStream(stdinInput);
     this.classes = classes;
     for (const c of classes.values()) {
       if (c.methods.has('main')) {
@@ -683,6 +694,36 @@ class JavaTracer {
       const endLine = mainMethod ? mainMethod.body.endLine : topStmts[topStmts.length - 1]?.line ?? 1;
       this.recordSnapshot(endLine, 'JVM execution finished cleanly.', [], false, undefined, true);
     } catch (err) {
+      if (err instanceof NeedsInputSignal) {
+        this.recordSnapshot(
+          err.line,
+          `Paused at Line ${err.line}: waiting for stdin (${err.promptLabel} · ${err.expectedType}).`,
+          [],
+          false,
+          undefined,
+          false,
+          {
+            line: err.line,
+            promptLabel: err.promptLabel,
+            expectedType: err.expectedType,
+          }
+        );
+        return { frames: this.frames };
+      }
+      if (err instanceof InvalidStdinError) {
+        const curLine = this.frames[this.frames.length - 1]?.line ?? 1;
+        const diag: Diagnostic = {
+          id: `jdiag_${this.diagnostics.length + 1}`,
+          line: curLine,
+          code: 'RUNTIME_ERROR',
+          severity: 'fatal',
+          title: 'Invalid Stdin Input',
+          message: err.message,
+        };
+        this.diagnostics.push(diag);
+        this.recordSnapshot(curLine, `EXCEPTION: ${err.message}`, [diag], true, err.message, false);
+        return { frames: this.frames };
+      }
       if (err instanceof JError) {
         const diag: Diagnostic = {
           id: `jdiag_${this.diagnostics.length + 1}`,
@@ -955,6 +996,10 @@ class JavaTracer {
           const arg = expr.args[0] ? this.formatPrint(this.evalExpr(expr.args[0])) : '';
           return { kind: 'ref', objectId: this.allocString(arg, false) };
         }
+        if (expr.className === 'Scanner') {
+          for (const a of expr.args) this.evalExpr(a);
+          return { kind: 'ref', objectId: this.allocInstance('Scanner') };
+        }
         const objId = this.allocInstance(expr.className);
         const cls = this.classes.get(expr.className);
         if (cls && cls.constructors.length > 0) {
@@ -987,6 +1032,9 @@ class JavaTracer {
       }
 
       case 'member': {
+        if (expr.target.kind === 'ident' && expr.target.name === 'System' && expr.name === 'in') {
+          return { kind: 'prim', type: 'void', value: 0 };
+        }
         const target = this.evalExpr(expr.target);
         if (target.kind === 'null') throw new JError('NullPointerException', expr.line);
         if (target.kind === 'ref') {
@@ -1123,6 +1171,33 @@ class JavaTracer {
             if (obj?.kind === 'string' && methodName === 'length') {
               return { kind: 'prim', type: 'int', value: obj.strValue?.length ?? 0 };
             }
+            if (obj?.kind === 'instance' && obj.typeName === 'Scanner') {
+              if (methodName === 'nextInt') {
+                const v = this.stdin.readInt();
+                if (v === null) throw new NeedsInputSignal(expr.line, 'Scanner.nextInt()', 'int');
+                return { kind: 'prim', type: 'int', value: v };
+              }
+              if (methodName === 'nextDouble' || methodName === 'nextFloat') {
+                const v = this.stdin.readFloat();
+                if (v === null) {
+                  throw new NeedsInputSignal(expr.line, `Scanner.${methodName}()`, methodName === 'nextFloat' ? 'float' : 'double');
+                }
+                return { kind: 'prim', type: 'double', value: v };
+              }
+              if (methodName === 'next') {
+                const tok = this.stdin.readToken();
+                if (tok === null) throw new NeedsInputSignal(expr.line, 'Scanner.next()', 'String');
+                return { kind: 'ref', objectId: this.allocString(tok, false) };
+              }
+              if (methodName === 'nextLine') {
+                const lineVal = this.stdin.readLine();
+                if (lineVal === null) throw new NeedsInputSignal(expr.line, 'Scanner.nextLine()', 'String');
+                return { kind: 'ref', objectId: this.allocString(lineVal, false) };
+              }
+              if (methodName === 'close') {
+                return { kind: 'prim', type: 'void', value: 0 };
+              }
+            }
             if (obj?.kind === 'instance') {
               const cls = this.classes.get(obj.typeName);
               const m = cls?.methods.get(methodName);
@@ -1219,7 +1294,8 @@ class JavaTracer {
     newDiagnostics: Diagnostic[],
     halted: boolean,
     haltReason: string | undefined,
-    programFinished: boolean
+    programFinished: boolean,
+    waitingForInput?: { line: number; promptLabel: string; expectedType: string }
   ) {
     const arrows: PointerArrow[] = [];
     const refCounts = new Map<string, number>();
@@ -1463,15 +1539,16 @@ class JavaTracer {
       halted,
       haltReason,
       programFinished,
+      ...(waitingForInput ? { waitingForInput } : {}),
     });
   }
 }
 
-export function traceJavaVisualizer(source: string): VisualizerTraceResult {
+export function traceJavaVisualizer(source: string, stdin = ''): VisualizerTraceResult {
   try {
     const tokens = tokenizeJava(source);
     const { classes, topStmts } = new JParser(tokens).parseProgram();
-    const tracer = new JavaTracer(source, classes);
+    const tracer = new JavaTracer(source, classes, stdin);
     return tracer.run(topStmts);
   } catch (err) {
     const line = err instanceof JError ? err.line : 1;

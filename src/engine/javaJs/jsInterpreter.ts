@@ -9,8 +9,9 @@ import {
   VisualizerTraceResult,
 } from '../types';
 import { StdoutBuffer } from '../utils/stdoutBuffer';
+import { NeedsInputSignal, StdinStream } from '../utils/stdinBuffer';
 
-const MAX_STEPS = 400;
+const MAX_STEPS = 2000;
 
 interface JsToken {
   type: 'KEYWORD' | 'IDENT' | 'NUMBER' | 'STRING' | 'TEMPLATE' | 'OP' | 'PUNCT' | 'EOF';
@@ -190,7 +191,8 @@ class JsParser {
   }
   private check(val: string, type?: JsToken['type']): boolean {
     const t = this.peek();
-    if (type && t.type !== type) return false;
+    if (type) return t.type === type && t.value === val;
+    if (t.type === 'STRING' || t.type === 'TEMPLATE' || t.type === 'NUMBER') return false;
     return t.value === val;
   }
   private match(val: string): boolean {
@@ -567,8 +569,11 @@ class JsTracer {
     if (typeNameChanged) this.typeNameVersion++;
   }
 
-  constructor(source: string) {
+  private stdin: StdinStream;
+
+  constructor(source: string, stdinInput = '') {
     this.sourceLines = source.split(/\r?\n/);
+    this.stdin = new StdinStream(stdinInput);
   }
 
   run(stmts: JsStmt[]): VisualizerTraceResult {
@@ -610,6 +615,22 @@ class JsTracer {
       const lastLine = stmts[stmts.length - 1]?.line ?? 1;
       this.recordSnapshot(lastLine, 'JavaScript execution finished cleanly.', [], false, undefined, true);
     } catch (err) {
+      if (err instanceof NeedsInputSignal) {
+        this.recordSnapshot(
+          err.line,
+          `Paused at Line ${err.line}: waiting for stdin (${err.promptLabel}).`,
+          [],
+          false,
+          undefined,
+          false,
+          {
+            line: err.line,
+            promptLabel: err.promptLabel,
+            expectedType: err.expectedType,
+          }
+        );
+        return { frames: this.frames };
+      }
       if (err instanceof JsError) {
         const diag: Diagnostic = {
           id: `jsdiag_${this.diagnostics.length + 1}`,
@@ -1067,6 +1088,40 @@ class JsTracer {
           throw new JsError(`TypeError: .${method} is not a function`, expr.line);
         }
 
+        if (expr.callee.kind === 'ident') {
+          const bName = expr.callee.name;
+          if (bName === 'prompt') {
+            const promptArgs = expr.args.map((a) => this.evalExpr(a));
+            const label = promptArgs[0] ? this.formatLog(promptArgs[0]) : 'prompt()';
+            const lineVal = this.stdin.readLine();
+            if (lineVal === null) {
+              throw new NeedsInputSignal(expr.line, label || 'prompt()', 'string');
+            }
+            return { kind: 'string', value: lineVal };
+          }
+          if (bName === 'Number') {
+            const a = expr.args[0] ? this.evalExpr(expr.args[0]) : { kind: 'undefined' as const };
+            if (a.kind === 'number') return a;
+            if (a.kind === 'boolean') return { kind: 'number', value: a.value ? 1 : 0 };
+            if (a.kind === 'string') return { kind: 'number', value: Number(a.value) };
+            return { kind: 'number', value: NaN };
+          }
+          if (bName === 'parseInt') {
+            const a = expr.args[0] ? this.evalExpr(expr.args[0]) : { kind: 'undefined' as const };
+            const s = a.kind === 'string' || a.kind === 'number' ? String(a.value) : '';
+            return { kind: 'number', value: Number.parseInt(s, 10) };
+          }
+          if (bName === 'parseFloat') {
+            const a = expr.args[0] ? this.evalExpr(expr.args[0]) : { kind: 'undefined' as const };
+            const s = a.kind === 'string' || a.kind === 'number' ? String(a.value) : '';
+            return { kind: 'number', value: Number.parseFloat(s) };
+          }
+          if (bName === 'String') {
+            const a = expr.args[0] ? this.evalExpr(expr.args[0]) : { kind: 'undefined' as const };
+            return { kind: 'string', value: this.formatLog(a) };
+          }
+        }
+
         const fnVal = this.evalExpr(expr.callee);
         if (fnVal.kind !== 'ref') throw new JsError('TypeError: target is not a function', expr.line);
         const fnObj = this.heapObjects.get(fnVal.objectId);
@@ -1150,7 +1205,8 @@ class JsTracer {
     newDiagnostics: Diagnostic[],
     halted: boolean,
     haltReason: string | undefined,
-    programFinished: boolean
+    programFinished: boolean,
+    waitingForInput?: { line: number; promptLabel: string; expectedType: string }
   ) {
     const arrows: PointerArrow[] = [];
     const refCounts = new Map<string, number>();
@@ -1467,15 +1523,16 @@ class JsTracer {
       halted,
       haltReason,
       programFinished,
+      ...(waitingForInput ? { waitingForInput } : {}),
     });
   }
 }
 
-export function traceJsVisualizer(source: string): VisualizerTraceResult {
+export function traceJsVisualizer(source: string, stdin = ''): VisualizerTraceResult {
   try {
     const tokens = tokenizeJs(source);
     const stmts = new JsParser(tokens).parseProgram();
-    const tracer = new JsTracer(source);
+    const tracer = new JsTracer(source, stdin);
     return tracer.run(stmts);
   } catch (err) {
     const line = err instanceof JsError ? err.line : 1;

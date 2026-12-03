@@ -9,8 +9,9 @@ import {
   VisualizerTraceResult,
 } from '../types';
 import { StdoutBuffer } from '../utils/stdoutBuffer';
+import { NeedsInputSignal, StdinStream } from '../utils/stdinBuffer';
 
-const MAX_STEPS = 400;
+const MAX_STEPS = 2000;
 
 type PyTokenType =
   | 'INDENT'
@@ -262,7 +263,8 @@ class PyParser {
 
   private check(val: string, type?: PyTokenType): boolean {
     const t = this.peek();
-    if (type && t.type !== type) return false;
+    if (type) return t.type === type && t.value === val;
+    if (t.type === 'STRING' || t.type === 'FSTRING' || t.type === 'NUMBER') return false;
     return t.value === val;
   }
 
@@ -391,11 +393,27 @@ class PyParser {
       return { kind: 'return', value, line: t.line };
     }
 
-    const expr = this.parseExpr();
+    let expr = this.parseExpr();
+    if (this.match(',')) {
+      const items: PyExpr[] = [expr];
+      do {
+        if (this.check('=') || this.peek().type === 'NEWLINE') break;
+        items.push(this.parseExpr());
+      } while (this.match(','));
+      expr = { kind: 'tuple', items, line: t.line };
+    }
     const opTok = this.peek();
     if (opTok.type === 'OP' && ['=', '+=', '-=', '*=', '/=', '%='].includes(opTok.value)) {
       this.advance();
-      const val = this.parseExpr();
+      let val = this.parseExpr();
+      if (opTok.value === '=' && this.match(',')) {
+        const rhsItems: PyExpr[] = [val];
+        do {
+          if (this.peek().type === 'NEWLINE' || this.peek().type === 'EOF' || this.peek().type === 'DEDENT') break;
+          rhsItems.push(this.parseExpr());
+        } while (this.match(','));
+        val = { kind: 'tuple', items: rhsItems, line: opTok.line };
+      }
       if (this.peek().type === 'NEWLINE') this.advance();
       return { kind: 'assign', target: expr, op: opTok.value, value: val, line: t.line };
     }
@@ -630,6 +648,7 @@ interface PyFunction {
 
 class PythonTracer {
   private sourceLines: string[];
+  private stdin: StdinStream;
   private functions = new Map<string, PyFunction>();
   private stackFrames: PyFrame[] = [];
   private heapObjects = new Map<string, PyHeapObj>();
@@ -644,8 +663,9 @@ class PythonTracer {
   private cachedDiagnosticsLen = -1;
   private cachedDiagnosticsSnapshot: Diagnostic[] = [];
 
-  constructor(source: string) {
+  constructor(source: string, stdinInput = '') {
     this.sourceLines = source.split(/\r?\n/);
+    this.stdin = new StdinStream(stdinInput);
   }
 
   run(stmts: PyStmt[]): VisualizerTraceResult {
@@ -672,6 +692,22 @@ class PythonTracer {
       const lastLine = stmts[stmts.length - 1]?.line ?? 1;
       this.recordSnapshot(lastLine, 'Python program finished cleanly.', [], false, undefined, true);
     } catch (err) {
+      if (err instanceof NeedsInputSignal) {
+        this.recordSnapshot(
+          err.line,
+          `Paused at Line ${err.line}: waiting for stdin (${err.promptLabel}).`,
+          [],
+          false,
+          undefined,
+          false,
+          {
+            line: err.line,
+            promptLabel: err.promptLabel,
+            expectedType: err.expectedType,
+          }
+        );
+        return { frames: this.frames };
+      }
       if (err instanceof PyRuntimeError) {
         const diag: Diagnostic = {
           id: `pydiag_${this.diagnostics.length + 1}`,
@@ -821,7 +857,7 @@ class PythonTracer {
   private guardStep(line: number) {
     this.stepCount++;
     if (this.stepCount > MAX_STEPS) {
-      throw new PyRuntimeError(`Execution stopped after ${MAX_STEPS} steps.`, line);
+      throw new PyRuntimeError(`Execution stopped after ${MAX_STEPS} steps (possible infinite loop).`, line);
     }
   }
 
@@ -919,6 +955,41 @@ class PythonTracer {
       case 'assign': {
         this.clearUpdateFlags();
         let rhs = this.evalExpr(stmt.value);
+        if (stmt.target.kind === 'tuple' && stmt.op === '=') {
+          let unpacked: PyVal[] = [];
+          if (rhs.kind === 'str') {
+            unpacked = rhs.value.split('').map((c) => ({ kind: 'str', value: c }));
+          } else if (rhs.kind === 'ref') {
+            const obj = this.heapObjects.get(rhs.objectId);
+            if (obj && (obj.kind === 'list' || obj.kind === 'tuple')) {
+              unpacked = obj.listItems ?? [];
+            } else {
+              throw new PyRuntimeError('TypeError: cannot unpack non-iterable object', stmt.line);
+            }
+          } else {
+            throw new PyRuntimeError('TypeError: cannot unpack non-iterable value', stmt.line);
+          }
+
+          if (unpacked.length !== stmt.target.items.length) {
+            throw new PyRuntimeError(
+              `ValueError: expected ${stmt.target.items.length} values to unpack (got ${unpacked.length})`,
+              stmt.line
+            );
+          }
+
+          const boundMsgs: string[] = [];
+          for (let k = 0; k < stmt.target.items.length; k++) {
+            const targetItem = stmt.target.items[k];
+            const itemVal = unpacked[k];
+            if (targetItem.kind !== 'ident') {
+              throw new PyRuntimeError('SyntaxError: invalid unpacking target', stmt.line);
+            }
+            this.setVar(targetItem.name, itemVal);
+            boundMsgs.push(`${targetItem.name} = ${this.formatPyVal(itemVal)}`);
+          }
+          this.recordSnapshot(stmt.line, `Unpacked ${boundMsgs.join(', ')}.`, [], false, undefined, false);
+          return;
+        }
         if (stmt.target.kind === 'ident') {
           const prevBinding = this.lookupVar(stmt.target.name);
           if (stmt.op !== '=') {
@@ -1119,6 +1190,32 @@ class PythonTracer {
           const method = expr.callee.name;
           const args = expr.args.map((a) => this.evalExpr(a));
 
+          if (targetVal.kind === 'str') {
+            if (method === 'split') {
+              const sep = args[0]?.kind === 'str' ? args[0].value : null;
+              let parts: string[];
+              if (sep === null) {
+                const trimmed = targetVal.value.trim();
+                parts = trimmed ? trimmed.split(/\s+/) : [];
+              } else {
+                parts = sep === '' ? targetVal.value.split('') : targetVal.value.split(sep);
+              }
+              return {
+                kind: 'ref',
+                objectId: this.allocList(parts.map((p) => ({ kind: 'str', value: p }))),
+              };
+            }
+            if (method === 'strip') {
+              return { kind: 'str', value: targetVal.value.trim() };
+            }
+            if (method === 'lower') {
+              return { kind: 'str', value: targetVal.value.toLowerCase() };
+            }
+            if (method === 'upper') {
+              return { kind: 'str', value: targetVal.value.toUpperCase() };
+            }
+          }
+
           if (targetVal.kind === 'ref') {
             const obj = this.heapObjects.get(targetVal.objectId);
             if (obj?.kind === 'list') {
@@ -1170,7 +1267,44 @@ class PythonTracer {
           throw new PyRuntimeError('Object is not callable', expr.line);
         }
         const fnName = expr.callee.name;
+
+        if (fnName === 'map') {
+          if (expr.args.length < 2 || expr.args[0].kind !== 'ident') {
+            throw new PyRuntimeError('map() requires (fn, iterable)', expr.line);
+          }
+          const mapperName = expr.args[0].name;
+          const iterVal = this.evalExpr(expr.args[1]);
+          let srcItems: PyVal[] = [];
+          if (iterVal.kind === 'str') {
+            srcItems = iterVal.value.split('').map((c) => ({ kind: 'str', value: c }));
+          } else if (iterVal.kind === 'ref') {
+            const obj = this.heapObjects.get(iterVal.objectId);
+            if (obj && (obj.kind === 'list' || obj.kind === 'tuple')) {
+              srcItems = obj.listItems ?? [];
+            } else {
+              throw new PyRuntimeError('TypeError: map() target is not iterable', expr.line);
+            }
+          } else {
+            throw new PyRuntimeError('TypeError: map() target is not iterable', expr.line);
+          }
+
+          const mapped = srcItems.map((item) => this.convertSingleArg(mapperName, item, expr.line));
+          return { kind: 'ref', objectId: this.allocList(mapped) };
+        }
+
         const args = expr.args.map((a) => this.evalExpr(a));
+
+        if (fnName === 'input') {
+          const promptArg = args[0] ? this.formatForPrint(args[0]) : '';
+          if (promptArg) {
+            this.stdoutBuffer.append(promptArg);
+          }
+          const line = this.stdin.readLine();
+          if (line === null) {
+            throw new NeedsInputSignal(expr.line, promptArg || 'input()', 'line');
+          }
+          return { kind: 'str', value: line };
+        }
 
         if (fnName === 'print') {
           const lineOut = args.map((a) => this.formatForPrint(a)).join(' ') + '\n';
@@ -1207,15 +1341,24 @@ class PythonTracer {
         if (fnName === 'list') {
           const a = args[0];
           if (!a) return { kind: 'ref', objectId: this.allocList([]) };
+          if (a.kind === 'str') {
+            return {
+              kind: 'ref',
+              objectId: this.allocList(a.value.split('').map((c) => ({ kind: 'str', value: c }))),
+            };
+          }
           if (a.kind === 'ref') {
             const obj = this.heapObjects.get(a.objectId);
-            if (obj?.kind === 'list') return { kind: 'ref', objectId: this.allocList([...obj.listItems!]) };
+            if (obj?.kind === 'list' || obj?.kind === 'tuple') {
+              return { kind: 'ref', objectId: this.allocList([...obj.listItems!]) };
+            }
           }
           return { kind: 'ref', objectId: this.allocList([]) };
         }
         if (fnName === 'str') return { kind: 'str', value: args[0] ? this.formatForPrint(args[0]) : '' };
-        if (fnName === 'int') return { kind: 'int', value: Math.trunc(Number((args[0] as { value?: number })?.value ?? 0)) };
-        if (fnName === 'abs') return { kind: 'int', value: Math.abs(Number((args[0] as { value?: number })?.value ?? 0)) };
+        if (fnName === 'int' || fnName === 'float' || fnName === 'bool' || fnName === 'abs') {
+          return this.convertSingleArg(fnName, args[0] ?? { kind: 'none' }, expr.line);
+        }
 
         const fn = this.functions.get(fnName);
         if (!fn) throw new PyRuntimeError(`NameError: name '${fnName}' is not defined`, expr.line);
@@ -1329,7 +1472,8 @@ class PythonTracer {
     newDiagnostics: Diagnostic[],
     halted: boolean,
     haltReason: string | undefined,
-    programFinished: boolean
+    programFinished: boolean,
+    waitingForInput?: { line: number; promptLabel: string; expectedType: string }
   ) {
     const arrows: PointerArrow[] = [];
     const refCounts = new Map<string, number>();
@@ -1507,15 +1651,93 @@ class PythonTracer {
       halted,
       haltReason,
       programFinished,
+      ...(waitingForInput ? { waitingForInput } : {}),
     });
+  }
+
+  private convertSingleArg(fnName: string, val: PyVal, line: number): PyVal {
+    if (fnName === 'str') {
+      return { kind: 'str', value: this.formatForPrint(val) };
+    }
+    if (fnName === 'bool') {
+      return { kind: 'bool', value: this.isTruthy(val) };
+    }
+    if (fnName === 'int') {
+      if (val.kind === 'str') {
+        const parsed = Number.parseInt(val.value.trim(), 10);
+        if (!Number.isFinite(parsed)) {
+          throw new PyRuntimeError(`ValueError: invalid literal for int(): '${val.value}'`, line);
+        }
+        return { kind: 'int', value: parsed };
+      }
+      if (val.kind === 'bool') return { kind: 'int', value: val.value ? 1 : 0 };
+      if (val.kind === 'int' || val.kind === 'float') return { kind: 'int', value: Math.trunc(val.value) };
+      throw new PyRuntimeError('TypeError: int() argument cannot be converted', line);
+    }
+    if (fnName === 'float') {
+      if (val.kind === 'str') {
+        const parsed = Number.parseFloat(val.value.trim());
+        if (!Number.isFinite(parsed)) {
+          throw new PyRuntimeError(`ValueError: could not convert string to float: '${val.value}'`, line);
+        }
+        return { kind: 'float', value: parsed };
+      }
+      if (val.kind === 'bool') return { kind: 'float', value: val.value ? 1 : 0 };
+      if (val.kind === 'int' || val.kind === 'float') return { kind: 'float', value: val.value };
+      throw new PyRuntimeError('TypeError: float() argument cannot be converted', line);
+    }
+    if (fnName === 'abs') {
+      const n = val.kind === 'int' || val.kind === 'float' ? val.value : Number((val as { value?: number }).value ?? 0);
+      return { kind: val.kind === 'float' ? 'float' : 'int', value: Math.abs(n) };
+    }
+    const fn = this.functions.get(fnName);
+    if (!fn) throw new PyRuntimeError(`NameError: name '${fnName}' is not defined`, line);
+    return this.invokeUserFunction(fn, [val], line);
+  }
+
+  private invokeUserFunction(fn: PyFunction, args: PyVal[], callLine: number): PyVal {
+    const newFrame: PyFrame = {
+      id: `pyframe_${this.nextFrameSeq++}`,
+      name: `${fn.name}(${args.map((a) => this.formatPyVal(a)).join(', ')})`,
+      vars: new Map(),
+    };
+    for (let i = 0; i < fn.params.length; i++) {
+      newFrame.vars.set(fn.params[i], {
+        id: `pyvar_${this.nextVarSeq++}`,
+        value: args[i] ?? { kind: 'none' },
+        justUpdated: true,
+      });
+    }
+    this.stackFrames.push(newFrame);
+    this.recordSnapshot(fn.line, `Called ${fn.name}() — pushed new stack frame.`, [], false, undefined, false);
+    let retVal: PyVal = { kind: 'none' };
+    try {
+      for (const s of fn.body) this.execStmt(s);
+    } catch (sig) {
+      if (sig instanceof PyReturnSignal) {
+        retVal = sig.value;
+      } else {
+        throw sig;
+      }
+    }
+    this.stackFrames.pop();
+    this.recordSnapshot(
+      callLine,
+      `Returned ${this.formatPyVal(retVal)} from ${fn.name}() — popped frame.`,
+      [],
+      false,
+      undefined,
+      false
+    );
+    return retVal;
   }
 }
 
-export function tracePythonVisualizer(source: string): VisualizerTraceResult {
+export function tracePythonVisualizer(source: string, stdin = ''): VisualizerTraceResult {
   try {
     const tokens = tokenizePython(source);
     const ast = new PyParser(tokens).parseProgram();
-    const tracer = new PythonTracer(source);
+    const tracer = new PythonTracer(source, stdin);
     return tracer.run(ast);
   } catch (err) {
     const line = err instanceof PySyntaxError || err instanceof PyRuntimeError ? err.line : 1;

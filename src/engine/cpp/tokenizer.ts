@@ -21,7 +21,13 @@ const KEYWORDS = new Set([
   'double',
   'char',
   'bool',
+  'string',
   'void',
+  'long',
+  'short',
+  'unsigned',
+  'signed',
+  'auto',
   'nullptr',
   'NULL',
   'true',
@@ -33,11 +39,21 @@ const KEYWORDS = new Set([
   'else',
   'for',
   'while',
+  'do',
+  'switch',
+  'case',
+  'default',
+  'break',
+  'continue',
   'const',
   'using',
   'namespace',
   'std',
   'cout',
+  'cin',
+  'getline',
+  'scanf',
+  'getchar',
   'endl',
   'boolalpha',
   'sizeof',
@@ -63,8 +79,8 @@ const MULTI_CHAR_OPS = [
   '->',
 ];
 
-const SINGLE_CHAR_OPS = new Set(['+', '-', '*', '/', '%', '=', '<', '>', '!', '&']);
-const PUNCTS = new Set(['(', ')', '{', '}', '[', ']', ';', ',', ':', '?']);
+const SINGLE_CHAR_OPS = new Set(['+', '-', '*', '/', '%', '=', '<', '>', '!', '&', '|', '^', '~']);
+const PUNCTS = new Set(['(', ')', '{', '}', '[', ']', ';', ',', ':', '?', '.']);
 
 export class LexerError extends Error {
   line: number;

@@ -12,6 +12,7 @@ import {
   TraceResult,
   VisualizerTraceResult,
 } from '../types';
+import { InvalidStdinError, NeedsInputSignal, StdinStream } from '../utils/stdinBuffer';
 import {
   Expr,
   FunctionDef,
@@ -23,7 +24,7 @@ import {
 } from './parser';
 import { LexerError } from './tokenizer';
 
-const MAX_STEPS = 400;
+const MAX_STEPS = 2000;
 
 interface RuntimeVar {
   id: string;
@@ -109,6 +110,20 @@ class ReturnSignal {
   }
 }
 
+class BreakSignal {
+  line: number;
+  constructor(line: number) {
+    this.line = line;
+  }
+}
+
+class ContinueSignal {
+  line: number;
+  constructor(line: number) {
+    this.line = line;
+  }
+}
+
 export function formatHex(addr: number): string {
   return '0x' + (addr >>> 0).toString(16);
 }
@@ -124,6 +139,8 @@ function getTypeByteSize(cppType: CppType): number {
     case 'char':
     case 'bool':
       return 1;
+    case 'string':
+      return 24;
     default:
       return 4;
   }
@@ -144,6 +161,9 @@ function formatDisplayValue(
     if (raw === null || raw === 0) return 'nullptr';
     if (typeof raw === 'number') return formatHex(raw);
     return String(raw);
+  }
+  if (cppType.base === 'string') {
+    return JSON.stringify(String(raw ?? ''));
   }
   if (cppType.base === 'char') {
     if (typeof raw === 'string') return `'${raw}'`;
@@ -171,6 +191,9 @@ function coerceToType(
     return null;
   }
   switch (target.base) {
+    case 'string':
+      if (raw === null || raw === undefined) return '';
+      return String(raw);
     case 'int':
       if (typeof raw === 'boolean') return raw ? 1 : 0;
       if (typeof raw === 'string') return raw.length > 0 ? raw.charCodeAt(0) : 0;
@@ -197,6 +220,7 @@ function coerceToType(
 
 class Tracer {
   private sourceLines: string[];
+  private stdin: StdinStream;
   private functions = new Map<string, FunctionDef>();
   private frames: ExecutionFrame[] = [];
   private runtimeFrames: RuntimeFrame[] = [];
@@ -215,8 +239,9 @@ class Tracer {
   private nextDiagSeq = 1;
   private stepCount = 0;
 
-  constructor(source: string) {
+  constructor(source: string, stdinInput = '') {
     this.sourceLines = source.split(/\r?\n/);
+    this.stdin = new StdinStream(stdinInput);
   }
 
   run(ast: ProgramAST): TraceResult {
@@ -296,6 +321,37 @@ class Tracer {
         this.recordSnapshot(lastLine, this.getLineText(lastLine), msg, exitDiags, false, undefined, true);
       }
     } catch (err) {
+      if (err instanceof NeedsInputSignal) {
+        this.recordSnapshot(
+          err.line,
+          this.getLineText(err.line),
+          `Waiting for stdin input (${err.promptLabel} · ${err.expectedType}) at Line ${err.line}.`,
+          [],
+          false,
+          undefined,
+          false,
+          {
+            line: err.line,
+            promptLabel: err.promptLabel,
+            expectedType: err.expectedType,
+          }
+        );
+        return { frames: this.frames };
+      }
+      if (err instanceof BreakSignal || err instanceof ContinueSignal) {
+        const msg = `${err instanceof BreakSignal ? 'break' : 'continue'} statement used outside loop or switch.`;
+        const diag = this.createDiagnostic(err.line, 'RUNTIME_ERROR', 'fatal', 'Control Flow Error', msg);
+        this.diagnostics.push(diag);
+        this.recordSnapshot(err.line, this.getLineText(err.line), `EXECUTION HALTED: ${msg}`, [diag], true, msg, false);
+        return { frames: this.frames };
+      }
+      if (err instanceof InvalidStdinError) {
+        const curLine = this.frames[this.frames.length - 1]?.line ?? 1;
+        const diag = this.createDiagnostic(curLine, 'RUNTIME_ERROR', 'fatal', 'Invalid Stdin Input', err.message);
+        this.diagnostics.push(diag);
+        this.recordSnapshot(curLine, this.getLineText(curLine), `EXECUTION HALTED: ${err.message}`, [diag], true, err.message, false);
+        return { frames: this.frames };
+      }
       if (err instanceof FaultSignal) {
         halted = true;
         haltReason = err.message;
@@ -578,8 +634,15 @@ class Tracer {
   }
 
   private execBlock(block: Extract<Stmt, { kind: 'block' }>, scopeDepth: number, popOnExit = true): void {
-    for (const stmt of block.body) {
-      this.execStmt(stmt, scopeDepth + 1);
+    try {
+      for (const stmt of block.body) {
+        this.execStmt(stmt, scopeDepth + 1);
+      }
+    } catch (sig) {
+      if (popOnExit && (sig instanceof BreakSignal || sig instanceof ContinueSignal)) {
+        this.popScope(scopeDepth + 1, block.endLine);
+      }
+      throw sig;
     }
     if (popOnExit) {
       const popDiags = this.popScope(scopeDepth + 1, block.endLine);
@@ -940,6 +1003,96 @@ class Tracer {
         return;
       }
 
+      case 'cin': {
+        this.clearUpdateFlags();
+        const updates: string[] = [];
+        for (const targetExpr of stmt.targets) {
+          const lval = this.resolveLValue(targetExpr);
+          const targetType = this.getLValueType(lval);
+          const label =
+            targetExpr.kind === 'ident'
+              ? targetExpr.name
+              : formatCppType(targetType);
+
+          let rawRead: number | boolean | string | null = null;
+          if (targetType.base === 'char') {
+            rawRead = this.stdin.readTokenChar();
+          } else if (targetType.base === 'string') {
+            rawRead = this.stdin.readToken();
+          } else if (targetType.base === 'float' || targetType.base === 'double') {
+            rawRead = this.stdin.readFloat();
+          } else if (targetType.base === 'bool') {
+            const tok = this.stdin.readToken();
+            rawRead = tok === null ? null : tok !== '0' && tok.toLowerCase() !== 'false';
+          } else {
+            rawRead = this.stdin.readInt();
+          }
+
+          if (rawRead === null) {
+            throw new NeedsInputSignal(stmt.line, label, formatCppType(targetType));
+          }
+          const coerced = coerceToType(rawRead, targetType);
+          this.writeLValue(lval, coerced);
+          updates.push(`${label} = ${formatDisplayValue(coerced, true, targetType)}`);
+        }
+        this.recordSnapshot(
+          stmt.line,
+          this.getLineText(stmt.line),
+          `Read from stdin via cin >>: ${updates.join(', ')}.`,
+          [],
+          false,
+          undefined,
+          false
+        );
+        return;
+      }
+
+      case 'getline': {
+        this.clearUpdateFlags();
+        const lval = this.resolveLValue(stmt.target);
+        const label = stmt.target.kind === 'ident' ? stmt.target.name : 'string';
+        const lineVal = this.stdin.readLine();
+        if (lineVal === null) {
+          throw new NeedsInputSignal(stmt.line, label, 'line');
+        }
+        const targetType = this.getLValueType(lval);
+        const coerced = coerceToType(lineVal, targetType);
+        this.writeLValue(lval, coerced);
+        this.recordSnapshot(
+          stmt.line,
+          this.getLineText(stmt.line),
+          `getline(cin, ${label}) read ${JSON.stringify(lineVal)}.`,
+          [],
+          false,
+          undefined,
+          false
+        );
+        return;
+      }
+
+      case 'cinIgnore': {
+        this.clearUpdateFlags();
+        this.stdin.ignore(1024, '\n');
+        this.recordSnapshot(
+          stmt.line,
+          this.getLineText(stmt.line),
+          'cin.ignore() discarded remaining characters up to newline.',
+          [],
+          false,
+          undefined,
+          false
+        );
+        return;
+      }
+
+      case 'break': {
+        throw new BreakSignal(stmt.line);
+      }
+
+      case 'continue': {
+        throw new ContinueSignal(stmt.line);
+      }
+
       case 'return': {
         this.clearUpdateFlags();
         const val = stmt.value ? this.evalExpr(stmt.value, stmt.line) : undefined;
@@ -983,7 +1136,89 @@ class Tracer {
             false
           );
           if (!taken) break;
-          this.execStmt(stmt.body, scopeDepth);
+          try {
+            this.execStmt(stmt.body, scopeDepth);
+          } catch (sig) {
+            if (sig instanceof BreakSignal) break;
+            if (sig instanceof ContinueSignal) continue;
+            throw sig;
+          }
+        }
+        return;
+      }
+
+      case 'doWhile': {
+        while (true) {
+          this.guardStepLimit(stmt.line);
+          let shouldBreak = false;
+          try {
+            this.execStmt(stmt.body, scopeDepth);
+          } catch (sig) {
+            if (sig instanceof BreakSignal) {
+              shouldBreak = true;
+            } else if (!(sig instanceof ContinueSignal)) {
+              throw sig;
+            }
+          }
+          if (shouldBreak) break;
+          this.clearUpdateFlags();
+          const condRes = this.evalExpr(stmt.cond, stmt.line);
+          const taken = Boolean(condRes.value);
+          this.recordSnapshot(
+            stmt.line,
+            this.getLineText(stmt.line),
+            `Do-while condition evaluated to ${taken ? 'true (repeat)' : 'false (exit)'}.`,
+            [],
+            false,
+            undefined,
+            false
+          );
+          if (!taken) break;
+        }
+        return;
+      }
+
+      case 'switch': {
+        this.clearUpdateFlags();
+        const switchVal = this.evalExpr(stmt.expr, stmt.line).value;
+        this.recordSnapshot(
+          stmt.line,
+          this.getLineText(stmt.line),
+          `Evaluating switch expression (${String(switchVal)}).`,
+          [],
+          false,
+          undefined,
+          false
+        );
+        let matchedIndex = -1;
+        let defaultIndex = -1;
+        for (let idx = 0; idx < stmt.cases.length; idx++) {
+          const c = stmt.cases[idx];
+          if (c.isDefault) {
+            defaultIndex = idx;
+            continue;
+          }
+          if (c.value) {
+            const cv = this.evalExpr(c.value, c.line).value;
+            if (cv === switchVal) {
+              matchedIndex = idx;
+              break;
+            }
+          }
+        }
+        const startIdx = matchedIndex !== -1 ? matchedIndex : defaultIndex;
+        if (startIdx !== -1) {
+          try {
+            for (let idx = startIdx; idx < stmt.cases.length; idx++) {
+              for (const s of stmt.cases[idx].body) {
+                this.execStmt(s, scopeDepth);
+              }
+            }
+          } catch (sig) {
+            if (!(sig instanceof BreakSignal)) {
+              throw sig;
+            }
+          }
         }
         return;
       }
@@ -1010,10 +1245,22 @@ class Tracer {
             false
           );
           if (!taken) break;
-          this.execStmt(stmt.body, loopScope);
-          if (stmt.update) {
+          let broke = false;
+          try {
+            this.execStmt(stmt.body, loopScope);
+          } catch (sig) {
+            if (sig instanceof BreakSignal) {
+              broke = true;
+            } else if (!(sig instanceof ContinueSignal)) {
+              throw sig;
+            }
+          }
+          if (broke) break;
+          if (stmt.update && stmt.update.length > 0) {
             this.clearUpdateFlags();
-            this.evalExpr(stmt.update, stmt.line);
+            for (const upd of stmt.update) {
+              this.evalExpr(upd, stmt.line);
+            }
           }
         }
         this.popScope(loopScope, stmt.line);
@@ -1038,6 +1285,21 @@ class Tracer {
             stmt.line,
             this.getLineText(stmt.line),
             `printf() wrote to stdout: ${JSON.stringify(printed.replace(/\n$/, ''))}`,
+            [],
+            false,
+            undefined,
+            false
+          );
+          return;
+        }
+
+        // Handle scanf(...) directly
+        if (stmt.expr.kind === 'call' && stmt.expr.callee === 'scanf') {
+          const summary = this.execScanf(stmt.expr.args, stmt.line);
+          this.recordSnapshot(
+            stmt.line,
+            this.getLineText(stmt.line),
+            `scanf() read from stdin: ${summary || 'no arguments'}.`,
             [],
             false,
             undefined,
@@ -1103,6 +1365,9 @@ class Tracer {
           }
           if (numStr) precision = parseInt(numStr, 10);
         }
+        while (fmt[j] === 'l' || fmt[j] === 'h') {
+          j++;
+        }
         const spec = fmt[j];
         if (spec === '%') {
           out += '%';
@@ -1134,6 +1399,71 @@ class Tracer {
 
     this.stdoutChunks.push(out);
     return out;
+  }
+
+  private execScanf(args: Expr[], line: number): string {
+    if (args.length === 0) return '';
+    const fmt = String(this.evalExpr(args[0], line).value ?? '');
+    let argIdx = 1;
+    let count = 0;
+    const summary: string[] = [];
+
+    for (let i = 0; i < fmt.length; i++) {
+      const ch = fmt[i];
+      if (/\s/.test(ch)) {
+        continue;
+      }
+      if (ch !== '%' || i + 1 >= fmt.length) continue;
+
+      let j = i + 1;
+      while (j < fmt.length && (fmt[j] === 'l' || fmt[j] === 'h')) {
+        j++;
+      }
+      const spec = fmt[j];
+      i = j;
+      if (spec === '%' || argIdx >= args.length) continue;
+
+      const argExpr = args[argIdx++];
+      let lval: LValue;
+      if (argExpr.kind === 'unary' && argExpr.op === '&') {
+        lval = this.resolveLValue(argExpr.operand);
+      } else {
+        const ptrEval = this.evalExpr(argExpr, line);
+        const addr = typeof ptrEval.value === 'number' ? ptrEval.value : null;
+        lval = this.resolveAddressAsLValue(addr, ptrEval.initialized, line);
+      }
+
+      const targetType = this.getLValueType(lval);
+      const label =
+        argExpr.kind === 'unary' && argExpr.operand.kind === 'ident'
+          ? argExpr.operand.name
+          : argExpr.kind === 'ident'
+            ? argExpr.name
+            : `%${spec}`;
+
+      let rawRead: number | string | null = null;
+      if (spec === 'c') {
+        const hadLeadingSpace = j >= 2 && /\s/.test(fmt[j - 2]);
+        rawRead = hadLeadingSpace ? this.stdin.readTokenChar() : this.stdin.readRawChar();
+      } else if (spec === 's') {
+        rawRead = this.stdin.readToken();
+      } else if (spec === 'f' || spec === 'e' || spec === 'g') {
+        rawRead = this.stdin.readFloat();
+      } else {
+        rawRead = this.stdin.readInt();
+      }
+
+      if (rawRead === null) {
+        throw new NeedsInputSignal(line, label, `%${spec}`);
+      }
+
+      const coerced = coerceToType(rawRead, targetType);
+      this.writeLValue(lval, coerced);
+      count++;
+      summary.push(`${label} = ${formatDisplayValue(coerced, true, targetType)}`);
+    }
+
+    return summary.join(', ') || `${count} item(s)`;
   }
 
   private describeExprAction(expr: Expr, line: number): string {
@@ -1449,7 +1779,32 @@ class Tracer {
         if (expr.op === '-') return { value: -Number(opRes.value ?? 0), initialized: opRes.initialized, isPointer: false };
         if (expr.op === '+') return { value: +Number(opRes.value ?? 0), initialized: opRes.initialized, isPointer: false };
         if (expr.op === '!') return { value: !Boolean(opRes.value), initialized: opRes.initialized, isPointer: false };
+        if (expr.op === '~') return { value: ~Math.trunc(Number(opRes.value ?? 0)), initialized: opRes.initialized, isPointer: false };
         return opRes;
+      }
+
+      case 'ternary': {
+        const cond = this.evalExpr(expr.cond, line);
+        return Boolean(cond.value)
+          ? this.evalExpr(expr.whenTrue, line)
+          : this.evalExpr(expr.whenFalse, line);
+      }
+
+      case 'memberCall': {
+        const target = this.evalExpr(expr.target, line);
+        const args = expr.args.map((a) => this.evalExpr(a, line));
+        const str = String(target.value ?? '');
+        if (expr.method === 'length' || expr.method === 'size') {
+          return { value: str.length, initialized: true, isPointer: false };
+        }
+        if (expr.method === 'empty') {
+          return { value: str.length === 0, initialized: true, isPointer: false };
+        }
+        if (expr.method === 'at') {
+          const idx = Math.trunc(Number(args[0]?.value ?? 0));
+          return { value: str.charAt(idx), initialized: true, isPointer: false };
+        }
+        throw new FaultSignal('RUNTIME_ERROR', `Unsupported member method '.${expr.method}()'.`, expr.line);
       }
 
       case 'postfix': {
@@ -1463,6 +1818,14 @@ class Tracer {
       }
 
       case 'index': {
+        if (expr.target.kind === 'ident') {
+          const v = this.findVariable(expr.target.name);
+          if (v && !v.isStackArray && v.cppType.base === 'string') {
+            const idx = Math.trunc(Number(this.evalExpr(expr.index, line).value ?? 0));
+            const s = String(v.rawValue ?? '');
+            return { value: s.charAt(idx), initialized: true, isPointer: false };
+          }
+        }
         const lval = this.resolveLValue(expr);
         return this.readLValue(lval);
       }
@@ -1479,6 +1842,12 @@ class Tracer {
           return { value: coerced, initialized: true, isPointer: this.getLValueType(lval).pointerDepth > 0 };
         }
         const lhs = this.readLValue(lval);
+        const targetType = this.getLValueType(lval);
+        if (expr.op === '+=' && targetType.base === 'string') {
+          const combined = String(lhs.value ?? '') + String(rhs.value ?? '');
+          this.writeLValue(lval, combined);
+          return { value: combined, initialized: true, isPointer: false };
+        }
         const a = Number(lhs.value ?? 0);
         const b = Number(rhs.value ?? 0);
         let next = a;
@@ -1523,6 +1892,21 @@ class Tracer {
           };
         }
 
+        if (
+          expr.op === '+' &&
+          (typeof l.value === 'string' || typeof r.value === 'string') &&
+          !l.isPointer &&
+          !r.isPointer &&
+          (l.cppType?.base === 'string' || r.cppType?.base === 'string' || (typeof l.value === 'string' && l.value.length !== 1) || (typeof r.value === 'string' && r.value.length !== 1))
+        ) {
+          return {
+            value: String(l.value ?? '') + String(r.value ?? ''),
+            initialized: true,
+            isPointer: false,
+            cppType: { base: 'string', pointerDepth: 0, isReference: false },
+          };
+        }
+
         const ln = l.value === null ? 0 : Number(l.value);
         const rn = r.value === null ? 0 : Number(r.value);
 
@@ -1543,6 +1927,16 @@ class Tracer {
           case '%':
             if (rn === 0) throw new FaultSignal('RUNTIME_ERROR', 'Modulo by zero.', expr.line);
             return { value: Math.trunc(ln) % Math.trunc(rn), initialized: true, isPointer: false };
+          case '<<':
+            return { value: Math.trunc(ln) << Math.trunc(rn), initialized: true, isPointer: false };
+          case '>>':
+            return { value: Math.trunc(ln) >> Math.trunc(rn), initialized: true, isPointer: false };
+          case '&':
+            return { value: Math.trunc(ln) & Math.trunc(rn), initialized: true, isPointer: false };
+          case '|':
+            return { value: Math.trunc(ln) | Math.trunc(rn), initialized: true, isPointer: false };
+          case '^':
+            return { value: Math.trunc(ln) ^ Math.trunc(rn), initialized: true, isPointer: false };
           case '==':
             return { value: l.value === r.value, initialized: true, isPointer: false };
           case '!=':
@@ -1715,6 +2109,19 @@ class Tracer {
         if (expr.callee === 'printf') {
           this.execPrintf(expr.args, expr.line);
           return { value: 0, initialized: true, isPointer: false };
+        }
+
+        if (expr.callee === 'scanf') {
+          this.execScanf(expr.args, expr.line);
+          return { value: 1, initialized: true, isPointer: false };
+        }
+
+        if (expr.callee === 'getchar') {
+          const ch = this.stdin.readRawChar();
+          if (ch === null) {
+            throw new NeedsInputSignal(expr.line, 'getchar()', 'char');
+          }
+          return { value: ch.charCodeAt(0), initialized: true, isPointer: false };
         }
 
         const fn = this.functions.get(expr.callee);
@@ -2012,7 +2419,8 @@ class Tracer {
     newDiagnostics: Diagnostic[],
     halted: boolean,
     haltReason?: string,
-    programFinished = false
+    programFinished = false,
+    waitingForInput?: { line: number; promptLabel: string; expectedType: string }
   ) {
     const { stackFrames, heapBlocks, arrows } = this.buildSnapshotData();
     const stdoutText = this.stdoutChunks.join('');
@@ -2032,6 +2440,7 @@ class Tracer {
       halted,
       haltReason,
       programFinished,
+      ...(waitingForInput ? { waitingForInput } : {}),
     });
   }
 
@@ -2059,10 +2468,10 @@ class Tracer {
   }
 }
 
-export function traceCppExecution(source: string): TraceResult {
+export function traceCppExecution(source: string, stdin = ''): TraceResult {
   try {
     const ast = parseCpp(source);
-    const tracer = new Tracer(source);
+    const tracer = new Tracer(source, stdin);
     return tracer.run(ast);
   } catch (err) {
     if (err instanceof LexerError || err instanceof ParseError) {
@@ -2109,8 +2518,8 @@ export function traceCppExecution(source: string): TraceResult {
   }
 }
 
-export function traceCppVisualizer(source: string): VisualizerTraceResult {
-  const res = traceCppExecution(source);
+export function traceCppVisualizer(source: string, stdin = ''): VisualizerTraceResult {
+  const res = traceCppExecution(source, stdin);
   return {
     parseError: res.parseError,
     frames: res.frames.map((f) => ({

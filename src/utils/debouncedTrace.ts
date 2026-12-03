@@ -5,12 +5,13 @@ export const TRACE_DEBOUNCE_MS = 180;
 export interface CommittedTraceSnapshot {
   language: LanguageId;
   code: string;
+  stdin: string;
   result: VisualizerTraceResult;
 }
 
 export interface DebouncedTraceController {
-  runImmediate: (language: LanguageId, code: string) => CommittedTraceSnapshot;
-  schedule: (language: LanguageId, code: string, delayMs?: number) => void;
+  runImmediate: (language: LanguageId, code: string, stdin?: string) => CommittedTraceSnapshot;
+  schedule: (language: LanguageId, code: string, stdinOrDelay?: string | number, delayMs?: number) => void;
   flush: () => CommittedTraceSnapshot | null;
   hasPending: () => boolean;
   getLatestCommitted: () => CommittedTraceSnapshot | null;
@@ -24,12 +25,12 @@ export function getModeForLanguage(language: LanguageId): VisualizerMode {
 }
 
 export function createDebouncedTraceController(
-  traceRunner: (language: LanguageId, code: string) => VisualizerTraceResult,
+  traceRunner: (language: LanguageId, code: string, stdin?: string) => VisualizerTraceResult,
   onCommit: (snapshot: CommittedTraceSnapshot) => void
 ): DebouncedTraceController {
   let seq = 0;
   let timerId: ReturnType<typeof setTimeout> | null = null;
-  let pending: { seq: number; language: LanguageId; code: string } | null = null;
+  let pending: { seq: number; language: LanguageId; code: string; stdin?: string } | null = null;
   let latestCommitted: CommittedTraceSnapshot | null = null;
 
   const clearTimer = () => {
@@ -39,29 +40,33 @@ export function createDebouncedTraceController(
     }
   };
 
+  const invokeRunner = (language: LanguageId, code: string, stdin?: string): VisualizerTraceResult =>
+    stdin !== undefined ? traceRunner(language, code, stdin) : traceRunner(language, code);
+
   const executeCommit = (
     language: LanguageId,
     code: string,
+    stdin: string | undefined,
     targetSeq: number
   ): CommittedTraceSnapshot | null => {
-    const result = traceRunner(language, code);
+    const result = invokeRunner(language, code, stdin);
     // Reject result if a newer immediate/scheduled request superseded this run
     if (targetSeq !== seq) {
       return null;
     }
-    const snapshot: CommittedTraceSnapshot = { language, code, result };
+    const snapshot: CommittedTraceSnapshot = { language, code, stdin: stdin ?? '', result };
     latestCommitted = snapshot;
     onCommit(snapshot);
     return snapshot;
   };
 
   return {
-    runImmediate(language: LanguageId, code: string): CommittedTraceSnapshot {
+    runImmediate(language: LanguageId, code: string, stdin?: string): CommittedTraceSnapshot {
       clearTimer();
       pending = null;
       const currentSeq = ++seq;
-      const result = traceRunner(language, code);
-      const snapshot: CommittedTraceSnapshot = { language, code, result };
+      const result = invokeRunner(language, code, stdin);
+      const snapshot: CommittedTraceSnapshot = { language, code, stdin: stdin ?? '', result };
       if (currentSeq === seq) {
         latestCommitted = snapshot;
         onCommit(snapshot);
@@ -69,10 +74,17 @@ export function createDebouncedTraceController(
       return snapshot;
     },
 
-    schedule(language: LanguageId, code: string, delayMs = TRACE_DEBOUNCE_MS): void {
+    schedule(
+      language: LanguageId,
+      code: string,
+      stdinOrDelay?: string | number,
+      delayMs = TRACE_DEBOUNCE_MS
+    ): void {
+      const stdin = typeof stdinOrDelay === 'string' ? stdinOrDelay : undefined;
+      const resolvedDelay = typeof stdinOrDelay === 'number' ? stdinOrDelay : delayMs;
       clearTimer();
       const mySeq = ++seq;
-      pending = { seq: mySeq, language, code };
+      pending = { seq: mySeq, language, code, stdin };
       timerId = setTimeout(() => {
         timerId = null;
         if (!pending || pending.seq !== seq) {
@@ -80,8 +92,8 @@ export function createDebouncedTraceController(
         }
         const target = pending;
         pending = null;
-        executeCommit(target.language, target.code, target.seq);
-      }, delayMs);
+        executeCommit(target.language, target.code, target.stdin, target.seq);
+      }, resolvedDelay);
     },
 
     flush(): CommittedTraceSnapshot | null {
@@ -90,7 +102,7 @@ export function createDebouncedTraceController(
       clearTimer();
       pending = null;
       const mySeq = ++seq;
-      return executeCommit(target.language, target.code, mySeq);
+      return executeCommit(target.language, target.code, target.stdin, mySeq);
     },
 
     hasPending(): boolean {

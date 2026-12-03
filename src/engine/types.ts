@@ -6,7 +6,7 @@ export type ExplanationLanguage = 'en' | 'hi';
 
 export type RuntimeKind = 'deterministic-interpreter' | 'live-sandboxed-dom';
 
-export type BaseType = 'int' | 'float' | 'double' | 'char' | 'bool' | 'void';
+export type BaseType = 'int' | 'float' | 'double' | 'char' | 'bool' | 'string' | 'void';
 
 export interface CppType {
   base: BaseType;
@@ -172,6 +172,11 @@ export interface ExecutionFrame {
   halted: boolean;
   haltReason?: string;
   programFinished: boolean;
+  waitingForInput?: {
+    line: number;
+    promptLabel: string;
+    expectedType: string;
+  };
 }
 
 export interface VisualizerFrame extends ExecutionFrame {

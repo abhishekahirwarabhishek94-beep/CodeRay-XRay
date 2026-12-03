@@ -60,6 +60,8 @@ interface LearningPanelProps {
   explanationLang: ExplanationLanguage;
   onChangeExplanationLang: (lang: ExplanationLanguage) => void;
   aiAssistEnabled?: boolean;
+  aiConsentAccepted?: boolean;
+  onAcceptAiConsent?: () => void;
   isMaximized?: boolean;
   onToggleMaximize?: () => void;
   onClose: () => void;
@@ -89,6 +91,8 @@ export const LearningPanel: React.FC<LearningPanelProps> = React.memo(({
   explanationLang,
   onChangeExplanationLang,
   aiAssistEnabled = false,
+  aiConsentAccepted = false,
+  onAcceptAiConsent,
   isMaximized = false,
   onToggleMaximize,
   onClose,
@@ -138,22 +142,22 @@ export const LearningPanel: React.FC<LearningPanelProps> = React.memo(({
         <div className="flex items-center gap-2">
           <span
             title={
-              aiAssistEnabled
-                ? 'Optional AI Assistance enabled in Offline Rule-Based Coach mode (zero API keys)'
-                : 'Optional AI Assistance disabled by default — 100% deterministic local mode'
+              aiAssistEnabled && aiConsentAccepted
+                ? 'Optional Gemini AI Tutor enabled with user consent (zero frontend keys, automatic offline fallback)'
+                : 'Offline local analysis mode — zero network calls'
             }
             className={`hidden xl:inline-flex items-center px-2 py-0.5 rounded font-mono text-[10px] border ${
-              aiAssistEnabled
-                ? 'bg-sky-500/15 text-sky-300 border-sky-500/35'
+              aiAssistEnabled && aiConsentAccepted
+                ? 'bg-indigo-500/15 text-indigo-300 border-indigo-500/35'
                 : 'bg-slate-800/80 text-slate-400 border-slate-700'
             }`}
           >
             {isHi
-              ? aiAssistEnabled
-                ? 'AI: ऑफ़लाइन कोच'
+              ? aiAssistEnabled && aiConsentAccepted
+                ? 'AI: Gemini तैयार'
                 : 'AI: बंद'
-              : aiAssistEnabled
-                ? 'AI: Offline Coach'
+              : aiAssistEnabled && aiConsentAccepted
+                ? 'AI: Gemini Ready'
                 : 'AI: Off'}
           </span>
 
@@ -258,6 +262,9 @@ export const LearningPanel: React.FC<LearningPanelProps> = React.memo(({
               stepIndex={stepIndex}
               currentFrame={currentFrame}
               explanationLang={explanationLang}
+              aiAssistEnabled={aiAssistEnabled}
+              aiConsentAccepted={aiConsentAccepted}
+              onAcceptAiConsent={onAcceptAiConsent}
               onJumpToLine={onJumpToLine}
             />
           )}
@@ -278,6 +285,8 @@ export const LearningPanel: React.FC<LearningPanelProps> = React.memo(({
               currentFrame={currentFrame}
               explanationLang={explanationLang}
               aiAssistEnabled={aiAssistEnabled}
+              aiConsentAccepted={aiConsentAccepted}
+              onAcceptAiConsent={onAcceptAiConsent}
             />
           )}
           {activeTab === 'practice' && (

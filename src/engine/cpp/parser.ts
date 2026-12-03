@@ -4,12 +4,14 @@ import { Token, tokenize } from './tokenizer';
 export type Expr =
   | { kind: 'literal'; valueType: 'int' | 'float' | 'char' | 'bool' | 'string' | 'null'; value: number | boolean | string | null; line: number }
   | { kind: 'ident'; name: string; line: number }
-  | { kind: 'unary'; op: '&' | '*' | '-' | '+' | '!' | '++pre' | '--pre'; operand: Expr; line: number }
+  | { kind: 'unary'; op: '&' | '*' | '-' | '+' | '!' | '~' | '++pre' | '--pre'; operand: Expr; line: number }
   | { kind: 'postfix'; op: '++' | '--'; operand: Expr; line: number }
   | { kind: 'binary'; op: string; left: Expr; right: Expr; line: number }
+  | { kind: 'ternary'; cond: Expr; whenTrue: Expr; whenFalse: Expr; line: number }
   | { kind: 'assign'; op: '=' | '+=' | '-=' | '*=' | '/=' | '%='; target: Expr; value: Expr; line: number }
   | { kind: 'index'; target: Expr; index: Expr; line: number }
   | { kind: 'call'; callee: string; args: Expr[]; line: number }
+  | { kind: 'memberCall'; target: Expr; method: string; args: Expr[]; line: number }
   | { kind: 'cast'; targetType: CppType; operand: Expr; line: number }
   | {
       kind: 'new';
@@ -40,15 +42,29 @@ export interface VarDeclarator {
   line: number;
 }
 
+export interface SwitchCaseClause {
+  value?: Expr;
+  isDefault?: boolean;
+  body: Stmt[];
+  line: number;
+}
+
 export type Stmt =
   | { kind: 'block'; body: Stmt[]; line: number; endLine: number }
   | { kind: 'varDecl'; declarators: VarDeclarator[]; line: number }
   | { kind: 'delete'; isArray: boolean; target: Expr; line: number }
   | { kind: 'cout'; items: Expr[]; line: number }
+  | { kind: 'cin'; targets: Expr[]; line: number }
+  | { kind: 'getline'; target: Expr; line: number }
+  | { kind: 'cinIgnore'; line: number }
   | { kind: 'return'; value?: Expr; line: number }
   | { kind: 'if'; cond: Expr; thenBranch: Stmt; elseBranch?: Stmt; line: number }
   | { kind: 'while'; cond: Expr; body: Stmt; line: number }
-  | { kind: 'for'; init?: Stmt; cond?: Expr; update?: Expr; body: Stmt; line: number }
+  | { kind: 'doWhile'; body: Stmt; cond: Expr; line: number }
+  | { kind: 'for'; init?: Stmt; cond?: Expr; update?: Expr[]; body: Stmt; line: number }
+  | { kind: 'switch'; expr: Expr; cases: SwitchCaseClause[]; line: number }
+  | { kind: 'break'; line: number }
+  | { kind: 'continue'; line: number }
   | { kind: 'expr'; expr: Expr; line: number }
   | { kind: 'empty'; line: number };
 
@@ -75,7 +91,8 @@ export class ParseError extends Error {
   }
 }
 
-const BASE_TYPES = new Set<string>(['int', 'float', 'double', 'char', 'bool', 'void']);
+const BASE_TYPES = new Set<string>(['int', 'float', 'double', 'char', 'bool', 'string', 'void']);
+const INT_MODIFIERS = new Set<string>(['long', 'short', 'unsigned', 'signed']);
 
 export function formatCppType(t: CppType): string {
   const ptrs = '*'.repeat(t.pointerDepth);
@@ -112,7 +129,8 @@ class Parser {
 
   private check(value: string, type?: Token['type']): boolean {
     const t = this.peek();
-    if (type && t.type !== type) return false;
+    if (type) return t.type === type && t.value === value;
+    if (t.type === 'STRING' || t.type === 'CHAR' || t.type === 'NUMBER') return false;
     return t.value === value;
   }
 
@@ -136,20 +154,49 @@ class Parser {
     );
   }
 
-  private isBaseTypeStart(offset = 0): boolean {
+  private getTypeSpanLength(offset = 0): number {
     let idx = offset;
     if (this.peek(idx).value === 'const') idx++;
-    return BASE_TYPES.has(this.peek(idx).value);
+    if (this.peek(idx).value === 'std' && this.peek(idx + 1).value === '::' && this.peek(idx + 2).value === 'string') {
+      return idx + 3 - offset;
+    }
+    let hasMod = false;
+    while (INT_MODIFIERS.has(this.peek(idx).value)) {
+      hasMod = true;
+      idx++;
+    }
+    if (BASE_TYPES.has(this.peek(idx).value)) {
+      return idx + 1 - offset;
+    }
+    return hasMod ? idx - offset : 0;
+  }
+
+  private isBaseTypeStart(offset = 0): boolean {
+    return this.getTypeSpanLength(offset) > 0;
   }
 
   private parseBaseType(): BaseType {
     if (this.check('const')) this.advance();
-    const t = this.peek();
-    if (!BASE_TYPES.has(t.value)) {
-      throw new ParseError(`Expected type name, found '${t.value}'`, t.line, t.col);
+    if (this.check('std') && this.peek(1).value === '::' && this.peek(2).value === 'string') {
+      this.advance();
+      this.advance();
+      this.advance();
+      return 'string';
     }
-    this.advance();
-    return t.value as BaseType;
+    let hasMod = false;
+    while (INT_MODIFIERS.has(this.peek().value)) {
+      hasMod = true;
+      this.advance();
+    }
+    const t = this.peek();
+    if (BASE_TYPES.has(t.value)) {
+      this.advance();
+      return t.value as BaseType;
+    }
+    if (hasMod) {
+      return 'int';
+    }
+    throw new ParseError(`Expected type name, found '${t.value}'`, t.line, t.col);
   }
 
   private parsePointerAndRefModifiers(base: BaseType): CppType {
@@ -162,10 +209,9 @@ class Parser {
   }
 
   private looksLikeFunctionDef(): boolean {
-    let idx = 0;
-    if (this.peek(idx).value === 'const') idx++;
-    if (!BASE_TYPES.has(this.peek(idx).value)) return false;
-    idx++;
+    const span = this.getTypeSpanLength(0);
+    if (span === 0) return false;
+    let idx = span;
     while (this.peek(idx).value === '*' || this.peek(idx).value === '&') idx++;
     if (this.peek(idx).type !== 'IDENT') return false;
     idx++;
@@ -174,10 +220,9 @@ class Parser {
 
   private looksLikeCast(): boolean {
     if (!this.check('(')) return false;
-    let idx = 1;
-    if (this.peek(idx).value === 'const') idx++;
-    if (!BASE_TYPES.has(this.peek(idx).value)) return false;
-    idx++;
+    const span = this.getTypeSpanLength(1);
+    if (span === 0) return false;
+    let idx = 1 + span;
     while (this.peek(idx).value === '*' || this.peek(idx).value === '&') idx++;
     return this.peek(idx).value === ')';
   }
@@ -197,7 +242,8 @@ class Parser {
       }
 
       if (this.looksLikeFunctionDef()) {
-        functions.push(this.parseFunctionDef());
+        const fn = this.parseFunctionDef();
+        if (fn) functions.push(fn);
       } else {
         topLevelStmts.push(this.parseStatement());
       }
@@ -206,7 +252,7 @@ class Parser {
     return { functions, topLevelStmts };
   }
 
-  private parseFunctionDef(): FunctionDef {
+  private parseFunctionDef(): FunctionDef | null {
     const startLine = this.peek().line;
     const base = this.parseBaseType();
     const returnType = this.parsePointerAndRefModifiers(base);
@@ -227,15 +273,29 @@ class Parser {
         const pLine = this.peek().line;
         const pBase = this.parseBaseType();
         const pType = this.parsePointerAndRefModifiers(pBase);
-        const pNameTok = this.peek();
-        if (pNameTok.type !== 'IDENT') {
+        let paramName = '';
+        if (this.peek().type === 'IDENT') {
+          paramName = this.advance().value;
+        } else if (!this.check(',') && !this.check(')') && !this.check('[')) {
+          const pNameTok = this.peek();
           throw new ParseError(`Expected parameter name, found '${pNameTok.value}'`, pNameTok.line, pNameTok.col);
         }
-        this.advance();
-        params.push({ type: pType, name: pNameTok.value, line: pLine });
+        while (this.match('[')) {
+          if (!this.check(']')) {
+            this.parseExpression();
+          }
+          this.expect(']', "Expected ']' in array parameter");
+          pType.pointerDepth = Math.max(1, pType.pointerDepth);
+        }
+        if (paramName) {
+          params.push({ type: pType, name: paramName, line: pLine });
+        }
       } while (this.match(','));
     }
     this.expect(')', "Expected ')' after parameters");
+    if (this.match(';')) {
+      return null;
+    }
     const body = this.parseBlock();
     return { name: nameTok.value, returnType, params, body, line: startLine };
   }
@@ -263,8 +323,24 @@ class Parser {
     if (this.check('while')) {
       return this.parseWhile();
     }
+    if (this.check('do')) {
+      return this.parseDoWhile();
+    }
     if (this.check('for')) {
       return this.parseFor();
+    }
+    if (this.check('switch')) {
+      return this.parseSwitch();
+    }
+    if (this.match('break')) {
+      const line = this.prev().line;
+      this.expect(';', "Expected ';' after break");
+      return { kind: 'break', line };
+    }
+    if (this.match('continue')) {
+      const line = this.prev().line;
+      this.expect(';', "Expected ';' after continue");
+      return { kind: 'continue', line };
     }
     if (this.check('return')) {
       return this.parseReturn();
@@ -274,6 +350,12 @@ class Parser {
     }
     if (this.isCoutStatement()) {
       return this.parseCout();
+    }
+    if (this.isCinStatement()) {
+      return this.parseCin();
+    }
+    if (this.isGetlineStatement()) {
+      return this.parseGetline();
     }
     if (this.isBaseTypeStart()) {
       const decl = this.parseVarDecl();
@@ -309,6 +391,56 @@ class Parser {
     return { kind: 'while', cond, body, line: tok.line };
   }
 
+  private parseDoWhile(): Stmt {
+    const tok = this.advance();
+    const body = this.parseStatement();
+    this.expect('while', "Expected 'while' after do-while body");
+    this.expect('(', "Expected '(' after 'while'");
+    const cond = this.parseExpression();
+    this.expect(')', "Expected ')' after do-while condition");
+    this.expect(';', "Expected ';' after do-while statement");
+    return { kind: 'doWhile', body, cond, line: tok.line };
+  }
+
+  private parseSwitch(): Stmt {
+    const tok = this.advance();
+    this.expect('(', "Expected '(' after 'switch'");
+    const expr = this.parseExpression();
+    this.expect(')', "Expected ')' after switch expression");
+    this.expect('{', "Expected '{' to open switch body");
+
+    const cases: SwitchCaseClause[] = [];
+    while (!this.isEOF() && !this.check('}')) {
+      if (this.match('case')) {
+        const line = this.prev().line;
+        const value = this.parseExpression();
+        this.expect(':', "Expected ':' after case label");
+        const body: Stmt[] = [];
+        while (!this.isEOF() && !this.check('case') && !this.check('default') && !this.check('}')) {
+          body.push(this.parseStatement());
+        }
+        cases.push({ value, body, line });
+      } else if (this.match('default')) {
+        const line = this.prev().line;
+        this.expect(':', "Expected ':' after default");
+        const body: Stmt[] = [];
+        while (!this.isEOF() && !this.check('case') && !this.check('default') && !this.check('}')) {
+          body.push(this.parseStatement());
+        }
+        cases.push({ isDefault: true, body, line });
+      } else {
+        const unexpected = this.peek();
+        throw new ParseError(
+          `Expected 'case' or 'default' inside switch, found '${unexpected.value || 'EOF'}'`,
+          unexpected.line,
+          unexpected.col
+        );
+      }
+    }
+    this.expect('}', "Expected '}' to close switch body");
+    return { kind: 'switch', expr, cases, line: tok.line };
+  }
+
   private parseFor(): Stmt {
     const tok = this.advance();
     this.expect('(', "Expected '(' after 'for'");
@@ -329,9 +461,12 @@ class Parser {
     }
     this.expect(';', "Expected ';' after for-loop condition");
 
-    let update: Expr | undefined;
+    let update: Expr[] | undefined;
     if (!this.check(')')) {
-      update = this.parseExpression();
+      update = [];
+      do {
+        update.push(this.parseExpression());
+      } while (this.match(','));
     }
     this.expect(')', "Expected ')' after for-loop clauses");
     const body = this.parseStatement();
@@ -385,6 +520,74 @@ class Parser {
     return { kind: 'cout', items, line: startLine };
   }
 
+  private isCinStatement(): boolean {
+    if (this.check('cin')) return true;
+    if (this.check('std') && this.peek(1).value === '::' && this.peek(2).value === 'cin') {
+      return true;
+    }
+    return false;
+  }
+
+  private parseCin(): Stmt {
+    const startLine = this.peek().line;
+    if (this.match('std')) {
+      this.expect('::', "Expected '::' after std");
+    }
+    this.expect('cin', "Expected 'cin'");
+
+    if (this.match('.')) {
+      const methodTok = this.peek();
+      if (methodTok.value === 'ignore') {
+        this.advance();
+        this.expect('(', "Expected '(' after cin.ignore");
+        while (!this.isEOF() && !this.check(')')) {
+          this.parseExpression();
+          if (!this.match(',')) break;
+        }
+        this.expect(')', "Expected ')' after cin.ignore arguments");
+        this.expect(';', "Expected ';' after cin.ignore()");
+        return { kind: 'cinIgnore', line: startLine };
+      }
+      throw new ParseError(`Unsupported cin method '.${methodTok.value}'`, methodTok.line, methodTok.col);
+    }
+
+    const targets: Expr[] = [];
+    while (this.match('>>')) {
+      targets.push(this.parseUnary());
+    }
+    if (targets.length === 0) {
+      throw new ParseError("Expected '>>' after cin", startLine, this.peek().col);
+    }
+    this.expect(';', "Expected ';' after cin statement");
+    return { kind: 'cin', targets, line: startLine };
+  }
+
+  private isGetlineStatement(): boolean {
+    if (this.check('getline')) return true;
+    if (this.check('std') && this.peek(1).value === '::' && this.peek(2).value === 'getline') {
+      return true;
+    }
+    return false;
+  }
+
+  private parseGetline(): Stmt {
+    const startLine = this.peek().line;
+    if (this.match('std')) {
+      this.expect('::', "Expected '::' after std");
+    }
+    this.expect('getline', "Expected 'getline'");
+    this.expect('(', "Expected '(' after getline");
+    if (this.match('std')) {
+      this.expect('::', "Expected '::' after std");
+    }
+    this.expect('cin', "Expected 'cin' as first argument of getline()");
+    this.expect(',', "Expected ',' in getline(cin, var)");
+    const target = this.parseUnary();
+    this.expect(')', "Expected ')' after getline arguments");
+    this.expect(';', "Expected ';' after getline statement");
+    return { kind: 'getline', target, line: startLine };
+  }
+
   private parseShiftOperand(): Expr {
     if (this.check('std') && this.peek(1).value === '::') {
       const line = this.peek().line;
@@ -407,7 +610,7 @@ class Parser {
     if (this.match('boolalpha')) {
       return { kind: 'boolalpha', line: this.prev().line };
     }
-    return this.parseExpression();
+    return this.parseAssignment(true);
   }
 
   private parseVarDecl(): Extract<Stmt, { kind: 'varDecl' }> {
@@ -483,11 +686,11 @@ class Parser {
   }
 
   private parseExpression(): Expr {
-    return this.parseAssignment();
+    return this.parseAssignment(false);
   }
 
-  private parseAssignment(): Expr {
-    const left = this.parseLogicalOr();
+  private parseAssignment(stopAtShift = false): Expr {
+    const left = this.parseConditional(stopAtShift);
     const opTok = this.peek();
     if (
       opTok.type === 'OP' &&
@@ -499,7 +702,7 @@ class Parser {
         opTok.value === '%=')
     ) {
       this.advance();
-      const right = this.parseAssignment();
+      const right = this.parseAssignment(stopAtShift);
       return {
         kind: 'assign',
         op: opTok.value,
@@ -511,39 +714,92 @@ class Parser {
     return left;
   }
 
-  private parseLogicalOr(): Expr {
-    let expr = this.parseLogicalAnd();
+  private parseConditional(stopAtShift = false): Expr {
+    const cond = this.parseLogicalOr(stopAtShift);
+    if (this.match('?')) {
+      const line = this.prev().line;
+      const whenTrue = this.parseAssignment(stopAtShift);
+      this.expect(':', "Expected ':' in ternary expression");
+      const whenFalse = this.parseConditional(stopAtShift);
+      return { kind: 'ternary', cond, whenTrue, whenFalse, line };
+    }
+    return cond;
+  }
+
+  private parseLogicalOr(stopAtShift = false): Expr {
+    let expr = this.parseLogicalAnd(stopAtShift);
     while (this.match('||')) {
       const line = this.prev().line;
-      const right = this.parseLogicalAnd();
+      const right = this.parseLogicalAnd(stopAtShift);
       expr = { kind: 'binary', op: '||', left: expr, right, line };
     }
     return expr;
   }
 
-  private parseLogicalAnd(): Expr {
-    let expr = this.parseEquality();
+  private parseLogicalAnd(stopAtShift = false): Expr {
+    let expr = this.parseBitwiseOr(stopAtShift);
     while (this.match('&&')) {
       const line = this.prev().line;
-      const right = this.parseEquality();
+      const right = this.parseBitwiseOr(stopAtShift);
       expr = { kind: 'binary', op: '&&', left: expr, right, line };
     }
     return expr;
   }
 
-  private parseEquality(): Expr {
-    let expr = this.parseRelational();
+  private parseBitwiseOr(stopAtShift = false): Expr {
+    let expr = this.parseBitwiseXor(stopAtShift);
+    while (this.match('|')) {
+      const line = this.prev().line;
+      const right = this.parseBitwiseXor(stopAtShift);
+      expr = { kind: 'binary', op: '|', left: expr, right, line };
+    }
+    return expr;
+  }
+
+  private parseBitwiseXor(stopAtShift = false): Expr {
+    let expr = this.parseBitwiseAnd(stopAtShift);
+    while (this.match('^')) {
+      const line = this.prev().line;
+      const right = this.parseBitwiseAnd(stopAtShift);
+      expr = { kind: 'binary', op: '^', left: expr, right, line };
+    }
+    return expr;
+  }
+
+  private parseBitwiseAnd(stopAtShift = false): Expr {
+    let expr = this.parseEquality(stopAtShift);
+    while (this.match('&')) {
+      const line = this.prev().line;
+      const right = this.parseEquality(stopAtShift);
+      expr = { kind: 'binary', op: '&', left: expr, right, line };
+    }
+    return expr;
+  }
+
+  private parseEquality(stopAtShift = false): Expr {
+    let expr = this.parseRelational(stopAtShift);
     while (this.check('==') || this.check('!=')) {
       const op = this.advance();
-      const right = this.parseRelational();
+      const right = this.parseRelational(stopAtShift);
       expr = { kind: 'binary', op: op.value, left: expr, right, line: op.line };
     }
     return expr;
   }
 
-  private parseRelational(): Expr {
-    let expr = this.parseAdditive();
+  private parseRelational(stopAtShift = false): Expr {
+    let expr = this.parseShift(stopAtShift);
     while (this.check('<') || this.check('>') || this.check('<=') || this.check('>=')) {
+      const op = this.advance();
+      const right = this.parseShift(stopAtShift);
+      expr = { kind: 'binary', op: op.value, left: expr, right, line: op.line };
+    }
+    return expr;
+  }
+
+  private parseShift(stopAtShift = false): Expr {
+    let expr = this.parseAdditive();
+    if (stopAtShift) return expr;
+    while (this.check('<<') || this.check('>>')) {
       const op = this.advance();
       const right = this.parseAdditive();
       expr = { kind: 'binary', op: op.value, left: expr, right, line: op.line };
@@ -595,6 +851,9 @@ class Parser {
     }
     if (this.match('!')) {
       return { kind: 'unary', op: '!', operand: this.parseUnary(), line: t.line };
+    }
+    if (this.match('~')) {
+      return { kind: 'unary', op: '~', operand: this.parseUnary(), line: t.line };
     }
     if (this.match('++')) {
       return { kind: 'unary', op: '++pre', operand: this.parseUnary(), line: t.line };
@@ -700,6 +959,21 @@ class Parser {
         }
         this.expect(')', "Expected ')' after function arguments");
         expr = { kind: 'call', callee: expr.name, args, line };
+      } else if (this.match('.')) {
+        const line = this.prev().line;
+        const propTok = this.advance();
+        if (propTok.type !== 'IDENT') {
+          throw new ParseError(`Expected member name after '.', found '${propTok.value}'`, propTok.line, propTok.col);
+        }
+        this.expect('(', `Expected '(' after '.${propTok.value}'`);
+        const args: Expr[] = [];
+        if (!this.check(')')) {
+          do {
+            args.push(this.parseExpression());
+          } while (this.match(','));
+        }
+        this.expect(')', `Expected ')' after '.${propTok.value}()'`);
+        expr = { kind: 'memberCall', target: expr, method: propTok.value, args, line };
       } else if (this.match('++')) {
         expr = { kind: 'postfix', op: '++', operand: expr, line: this.prev().line };
       } else if (this.match('--')) {
@@ -756,7 +1030,7 @@ class Parser {
       return { kind: 'literal', valueType: 'null', value: null, line: t.line };
     }
 
-    if (t.type === 'IDENT') {
+    if (t.type === 'IDENT' || (t.type === 'KEYWORD' && (t.value === 'scanf' || t.value === 'getchar'))) {
       this.advance();
       return { kind: 'ident', name: t.value, line: t.line };
     }

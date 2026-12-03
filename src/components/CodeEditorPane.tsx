@@ -13,6 +13,9 @@ import {
   OctagonAlert,
   Info,
   Sparkles,
+  Keyboard,
+  CornerDownLeft,
+  Trash2,
 } from 'lucide-react';
 import { Diagnostic, LanguageId, VisualizerFrame } from '../engine/types';
 import { getLanguageConfig } from '../engine';
@@ -22,6 +25,9 @@ interface CodeEditorPaneProps {
   language: LanguageId;
   code: string;
   onChangeCode: (nextCode: string) => void;
+  stdin?: string;
+  onChangeStdin?: (nextStdin: string) => void;
+  onSubmitInteractiveInput?: (entry: string) => void;
   currentFrame: VisualizerFrame;
   stepIndex: number;
   totalFrames: number;
@@ -50,6 +56,9 @@ export const CodeEditorPane: React.FC<CodeEditorPaneProps> = React.memo(({
   language,
   code,
   onChangeCode,
+  stdin = '',
+  onChangeStdin,
+  onSubmitInteractiveInput,
   currentFrame,
   stepIndex,
   totalFrames,
@@ -68,7 +77,8 @@ export const CodeEditorPane: React.FC<CodeEditorPaneProps> = React.memo(({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const highlightRef = useRef<HTMLDivElement>(null);
   const gutterRef = useRef<HTMLDivElement>(null);
-  const [bottomTab, setBottomTab] = useState<'both' | 'cout' | 'diagnostics'>('both');
+  const [bottomTab, setBottomTab] = useState<'both' | 'cout' | 'stdin' | 'diagnostics'>('both');
+  const [inlinePromptVal, setInlinePromptVal] = useState<string>('');
 
   const langCfg = getLanguageConfig(language);
   const isDomMode = language === 'htmlcss';
@@ -327,16 +337,16 @@ export const CodeEditorPane: React.FC<CodeEditorPaneProps> = React.memo(({
         </div>
       </div>
 
-      {/* Bottom Mini-Panel: Standard Output & Diagnostic Log */}
+      {/* Bottom Mini-Panel: Standard Output, Input (stdin) & Diagnostic Log */}
       <div className="shrink-0 h-44 sm:h-48 border-t border-[#1E293B] bg-[#0F1624] flex flex-col">
-        <div className="shrink-0 px-3 py-1 border-b border-[#1E293B] flex items-center justify-between bg-[#0D1320]">
-          <div role="tablist" aria-label="Telemetry View" className="flex items-center gap-1.5">
+        <div className="shrink-0 px-2 sm:px-3 py-1 border-b border-[#1E293B] flex items-center justify-between bg-[#0D1320] gap-2 overflow-x-auto">
+          <div role="tablist" aria-label="Telemetry View" className="flex items-center gap-1 sm:gap-1.5">
             <button
               type="button"
               role="tab"
               aria-selected={bottomTab === 'both'}
               onClick={() => setBottomTab('both')}
-              className={`whitespace-nowrap px-2 py-0.5 rounded text-[11px] font-medium transition-colors ${
+              className={`whitespace-nowrap px-1.5 sm:px-2 py-0.5 rounded text-[11px] font-medium transition-colors ${
                 bottomTab === 'both'
                   ? 'bg-slate-800 text-slate-100 border border-slate-700'
                   : 'text-slate-400 hover:text-slate-200'
@@ -349,7 +359,7 @@ export const CodeEditorPane: React.FC<CodeEditorPaneProps> = React.memo(({
               role="tab"
               aria-selected={bottomTab === 'cout'}
               onClick={() => setBottomTab('cout')}
-              className={`whitespace-nowrap inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[11px] font-medium transition-colors ${
+              className={`whitespace-nowrap inline-flex items-center gap-1 sm:gap-1.5 px-1.5 sm:px-2 py-0.5 rounded text-[11px] font-medium transition-colors ${
                 bottomTab === 'cout'
                   ? 'bg-slate-800 text-emerald-300 border border-slate-700'
                   : 'text-slate-400 hover:text-slate-200'
@@ -357,13 +367,35 @@ export const CodeEditorPane: React.FC<CodeEditorPaneProps> = React.memo(({
             >
               <Terminal className="w-3 h-3" />
               Output
+              {!isDomMode && currentFrame.waitingForInput && (
+                <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
+              )}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={bottomTab === 'stdin'}
+              onClick={() => setBottomTab('stdin')}
+              className={`whitespace-nowrap inline-flex items-center gap-1 sm:gap-1.5 px-1.5 sm:px-2 py-0.5 rounded text-[11px] font-medium transition-colors ${
+                bottomTab === 'stdin'
+                  ? 'bg-slate-800 text-cyan-300 border border-slate-700'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <Keyboard className="w-3 h-3" />
+              Input (stdin)
+              {stdin.trim().length > 0 && (
+                <span className="px-1.5 py-0 rounded-full text-[9px] font-mono font-bold bg-cyan-500/20 text-cyan-300 border border-cyan-500/40">
+                  {stdin.trim().split(/\s+/).length}
+                </span>
+              )}
             </button>
             <button
               type="button"
               role="tab"
               aria-selected={bottomTab === 'diagnostics'}
               onClick={() => setBottomTab('diagnostics')}
-              className={`whitespace-nowrap inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[11px] font-medium transition-colors ${
+              className={`whitespace-nowrap inline-flex items-center gap-1 sm:gap-1.5 px-1.5 sm:px-2 py-0.5 rounded text-[11px] font-medium transition-colors ${
                 bottomTab === 'diagnostics'
                   ? 'bg-slate-800 text-amber-300 border border-slate-700'
                   : 'text-slate-400 hover:text-slate-200'
@@ -384,7 +416,7 @@ export const CodeEditorPane: React.FC<CodeEditorPaneProps> = React.memo(({
               )}
             </button>
           </div>
-          <span className="hidden sm:inline text-[10px] font-mono text-slate-500 uppercase tracking-wider">
+          <span className="hidden sm:inline text-[10px] font-mono text-slate-500 uppercase tracking-wider shrink-0">
             Runtime Telemetry
           </span>
         </div>
@@ -398,21 +430,111 @@ export const CodeEditorPane: React.FC<CodeEditorPaneProps> = React.memo(({
         >
           {(bottomTab === 'both' || bottomTab === 'cout') && (
             <div className="flex flex-col min-h-0 bg-[#090D16]">
-              <div className="px-2.5 py-1 border-b border-[#1E293B]/60 flex items-center gap-1.5 text-[11px] font-mono text-emerald-400">
-                <Terminal className="w-3 h-3" />
-                <span className="truncate">{STDOUT_LABEL[language]}</span>
+              <div className="px-2.5 py-1 border-b border-[#1E293B]/60 flex items-center justify-between gap-2 text-[11px] font-mono text-emerald-400">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <Terminal className="w-3 h-3 shrink-0" />
+                  <span className="truncate">{STDOUT_LABEL[language]}</span>
+                </div>
+                {!isDomMode && (
+                  <button
+                    type="button"
+                    onClick={() => setBottomTab('stdin')}
+                    className="shrink-0 text-[10px] px-1.5 py-0 rounded border border-[#1E293B] bg-[#0F1624] text-cyan-300 hover:border-cyan-500/40"
+                  >
+                    {stdin.trim().length > 0 ? 'stdin ✓' : '+ stdin'}
+                  </button>
+                )}
               </div>
-              <div className="flex-1 overflow-auto p-2.5 font-mono text-xs text-slate-200 whitespace-pre-wrap">
+              <div className="flex-1 overflow-auto p-2.5 font-mono text-xs text-slate-200 whitespace-pre-wrap space-y-2">
                 {isDomMode ? (
                   <span className="text-emerald-300/90">
                     Live preview synchronized ({lines.length} lines of HTML/CSS).
                   </span>
-                ) : currentFrame.stdoutText ? (
-                  currentFrame.stdoutText
                 ) : (
-                  <span className="text-slate-600 italic">No output printed yet...</span>
+                  <>
+                    <div>
+                      {currentFrame.stdoutText ? (
+                        currentFrame.stdoutText
+                      ) : !currentFrame.waitingForInput ? (
+                        <span className="text-slate-600 italic">No output printed yet...</span>
+                      ) : null}
+                    </div>
+                    {currentFrame.waitingForInput && onSubmitInteractiveInput && (
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          const trimmed = inlinePromptVal;
+                          if (trimmed.length === 0) return;
+                          onSubmitInteractiveInput(trimmed);
+                          setInlinePromptVal('');
+                        }}
+                        className="rounded-md border border-amber-500/40 bg-amber-950/20 p-2 space-y-1.5 whitespace-normal"
+                      >
+                        <div className="text-[11px] text-amber-300 font-mono flex items-center justify-between gap-2">
+                          <span>
+                            Paused at Line {currentFrame.waitingForInput.line} — awaiting{' '}
+                            <strong>{currentFrame.waitingForInput.promptLabel}</strong> (
+                            {currentFrame.waitingForInput.expectedType})
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-cyan-400 font-bold select-none">&gt;</span>
+                          <input
+                            type="text"
+                            value={inlinePromptVal}
+                            onChange={(e) => setInlinePromptVal(e.target.value)}
+                            placeholder="Type input value & press Enter..."
+                            aria-label="Interactive stdin input"
+                            className="flex-1 min-w-0 bg-[#0B0F19] border border-[#1E293B] focus:border-cyan-400/60 rounded px-2 py-1 text-xs font-mono text-slate-100 placeholder:text-slate-500 focus:outline-none"
+                          />
+                          <button
+                            type="submit"
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-200 border border-cyan-400/40 text-[11px] font-mono shrink-0"
+                          >
+                            <CornerDownLeft className="w-3 h-3" />
+                            <span>Send</span>
+                          </button>
+                        </div>
+                      </form>
+                    )}
+                  </>
                 )}
               </div>
+            </div>
+          )}
+
+          {bottomTab === 'stdin' && (
+            <div className="flex flex-col min-h-0 bg-[#090D16]">
+              <div className="px-2.5 py-1 border-b border-[#1E293B]/60 flex items-center justify-between gap-2 text-[11px] font-mono">
+                <span className="inline-flex items-center gap-1.5 text-cyan-300">
+                  <Keyboard className="w-3 h-3" />
+                  <span>Standard Input Buffer (stdin)</span>
+                </span>
+                {onChangeStdin && stdin.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => onChangeStdin('')}
+                    className="inline-flex items-center gap-1 px-1.5 py-0 rounded text-[10px] text-slate-400 hover:text-red-300 border border-[#1E293B] bg-[#0F1624]"
+                  >
+                    <Trash2 className="w-2.5 h-2.5" />
+                    Clear
+                  </button>
+                )}
+              </div>
+              {isDomMode ? (
+                <div className="flex-1 flex items-center justify-center p-3 text-xs font-mono text-slate-500">
+                  HTML/CSS uses live DOM rendering; stdin applies to C/C++, Python, Java &amp; JavaScript.
+                </div>
+              ) : (
+                <textarea
+                  value={stdin}
+                  onChange={(e) => onChangeStdin?.(e.target.value)}
+                  spellCheck={false}
+                  placeholder="Enter program inputs separated by spaces or newlines (e.g.&#10;5&#10;10 20 30)"
+                  aria-label="Program Standard Input (stdin)"
+                  className="flex-1 w-full resize-none bg-[#090D16] text-slate-100 font-mono text-xs p-2.5 focus:outline-none placeholder:text-slate-600"
+                />
+              )}
             </div>
           )}
 

@@ -17,7 +17,7 @@ export interface LanguageConfig {
   runtimeKind: RuntimeKind;
   runtimeBadge: string;
   presets: PresetSnippet[];
-  trace: (source: string) => VisualizerTraceResult;
+  trace: (source: string, stdin?: string) => VisualizerTraceResult;
 }
 
 export const LANGUAGES: LanguageConfig[] = [

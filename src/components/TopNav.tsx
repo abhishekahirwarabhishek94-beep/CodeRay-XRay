@@ -43,6 +43,9 @@ interface TopNavProps {
   onChangeLearningDock: (dock: 'right' | 'bottom') => void;
   aiAssistEnabled: boolean;
   onChangeAiAssistEnabled: (enabled: boolean) => void;
+  aiConsentAccepted?: boolean;
+  onAcceptAiConsent?: () => void;
+  onRevokeAiConsent?: () => void;
 }
 
 export const TopNav: React.FC<TopNavProps> = ({
@@ -64,6 +67,9 @@ export const TopNav: React.FC<TopNavProps> = ({
   onChangeLearningDock,
   aiAssistEnabled,
   onChangeAiAssistEnabled,
+  aiConsentAccepted = false,
+  onAcceptAiConsent,
+  onRevokeAiConsent,
 }) => {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const settingsButtonRef = useRef<HTMLButtonElement>(null);
@@ -370,8 +376,8 @@ export const TopNav: React.FC<TopNavProps> = ({
             </div>
           </div>
 
-          {/* Optional AI Assistance (Disabled by Default, Zero Keys) */}
-          <div className="space-y-1.5 rounded-lg border border-[#1E293B] bg-[#0B0F19] p-2.5">
+          {/* Optional Gemini AI Assistance (Opt-In + Consent, Zero Frontend Keys) */}
+          <div className="space-y-2 rounded-lg border border-[#1E293B] bg-[#0B0F19] p-2.5">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5">
                 <Bot className="w-3.5 h-3.5 text-slate-400" />
@@ -383,19 +389,43 @@ export const TopNav: React.FC<TopNavProps> = ({
                 type="button"
                 role="switch"
                 aria-checked={aiAssistEnabled}
-                onClick={() => onChangeAiAssistEnabled(!aiAssistEnabled)}
+                onClick={() => {
+                  if (!aiAssistEnabled && !aiConsentAccepted && onAcceptAiConsent) {
+                    onAcceptAiConsent();
+                  } else {
+                    onChangeAiAssistEnabled(!aiAssistEnabled);
+                  }
+                }}
                 className={`px-2 py-0.5 rounded font-mono text-[10px] font-semibold border transition-colors ${
-                  aiAssistEnabled
+                  aiAssistEnabled && aiConsentAccepted
                     ? 'bg-emerald-500/20 text-emerald-300 border-emerald-400/50'
                     : 'bg-slate-800 text-slate-400 border-slate-700'
                 }`}
               >
-                {aiAssistEnabled ? 'Offline Fallback On' : 'Disabled'}
+                {aiAssistEnabled && aiConsentAccepted
+                  ? 'Gemini Ready'
+                  : aiAssistEnabled
+                    ? 'Needs Consent'
+                    : 'Offline Only'}
               </button>
             </div>
             <p className="text-[11px] text-slate-400 leading-relaxed">
-              Disabled by default. Zero API keys are stored or sent from this app; all explanations use local rule-based analysis.
+              Disabled by default with zero frontend API keys. When enabled and consented, on-demand AI requests send your snippet to Google Gemini Free Tier (Google may use free-tier prompts for product improvement/human review—do not send PII or secrets). Local deterministic analysis always works offline.
             </p>
+            {aiConsentAccepted && (
+              <div className="flex items-center justify-between pt-0.5 text-[10px] font-mono">
+                <span className="text-emerald-300">Consent recorded</span>
+                {onRevokeAiConsent && (
+                  <button
+                    type="button"
+                    onClick={onRevokeAiConsent}
+                    className="text-amber-300 hover:text-amber-200 underline"
+                  >
+                    Revoke Consent
+                  </button>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Runtime & Engine Transparency */}

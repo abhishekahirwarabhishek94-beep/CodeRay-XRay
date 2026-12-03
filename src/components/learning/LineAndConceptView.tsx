@@ -4,6 +4,9 @@ import { ExplanationLanguage, LanguageId, VisualizerFrame } from '../../engine/t
 import { explainCodeLines, getBeginnerAnalogies } from '../../engine/analysis/lineExplainer';
 import { buildMiniLearningPath, detectConcepts } from '../../engine/analysis/codeInsights';
 import { buildVariableWatch } from '../../engine/analysis/variableWatch';
+import { ExplainAiResult } from '../../services/geminiAnalysis';
+import { useGeminiFeature } from '../../services/useGeminiFeature';
+import { GeminiTutorBox } from './GeminiTutorBox';
 
 interface LineAndConceptViewProps {
   code: string;
@@ -12,6 +15,9 @@ interface LineAndConceptViewProps {
   stepIndex: number;
   currentFrame: VisualizerFrame;
   explanationLang: ExplanationLanguage;
+  aiAssistEnabled?: boolean;
+  aiConsentAccepted?: boolean;
+  onAcceptAiConsent?: () => void;
   onJumpToLine?: (line: number) => void;
 }
 
@@ -33,6 +39,9 @@ export const LineAndConceptView: React.FC<LineAndConceptViewProps> = React.memo(
   stepIndex,
   currentFrame,
   explanationLang,
+  aiAssistEnabled = false,
+  aiConsentAccepted = false,
+  onAcceptAiConsent,
   onJumpToLine,
 }) => {
   const [completedTopics, setCompletedTopics] = useState<string[]>(() => loadCompletedTopics());
@@ -61,6 +70,29 @@ export const LineAndConceptView: React.FC<LineAndConceptViewProps> = React.memo(
 
   const activeExp =
     lineExplanations.find((l) => l.line === activeLine) ?? lineExplanations[0];
+
+  const updatedVarsContext = useMemo(
+    () =>
+      changedVars
+        .slice(0, 8)
+        .map((v) =>
+          v.previousValue !== null && v.previousValue !== v.currentValue
+            ? `${v.name}: ${v.previousValue} -> ${v.currentValue}`
+            : `${v.name} = ${v.currentValue}`
+        ),
+    [changedVars]
+  );
+
+  const geminiExplain = useGeminiFeature<ExplainAiResult>({
+    mode: 'explain',
+    language,
+    explanationLang,
+    consentAccepted: aiAssistEnabled && aiConsentAccepted,
+    code,
+    activeLine,
+    activeLineCode: activeExp?.code ?? '',
+    updatedVariables: updatedVarsContext,
+  });
 
   const toggleTopicComplete = (id: string) => {
     setCompletedTopics((prev) =>
@@ -189,8 +221,49 @@ export const LineAndConceptView: React.FC<LineAndConceptViewProps> = React.memo(
         </div>
       </div>
 
-      {/* Right: Explain Like a Beginner + Concept Detector + Mini Learning Path */}
+      {/* Right: Gemini Explain Tutor + Explain Like a Beginner + Concept Detector + Mini Learning Path */}
       <div className="flex flex-col min-h-0 overflow-auto space-y-3 pr-1">
+        <GeminiTutorBox
+          title={isHi ? `Gemini AI व्याख्या (Line ${activeLine})` : `Gemini AI Explain (Line ${activeLine})`}
+          buttonLabel={isHi ? 'Gemini से समझें' : 'Explain with Gemini'}
+          explanationLang={explanationLang}
+          aiAssistEnabled={aiAssistEnabled}
+          aiConsentAccepted={aiConsentAccepted}
+          onEnableWithConsent={onAcceptAiConsent}
+          status={geminiExplain.status}
+          errorMessage={geminiExplain.errorMessage}
+          retryAfterSeconds={geminiExplain.retryAfterSeconds}
+          modelName={geminiExplain.modelName}
+          cached={geminiExplain.cached}
+          onRequest={geminiExplain.trigger}
+          onCancel={geminiExplain.cancel}
+        >
+          {geminiExplain.data && (
+            <div className="rounded-lg border border-indigo-500/25 bg-[#0F1624] p-2.5 text-xs space-y-1.5 text-slate-200">
+              <p>
+                <strong className="text-indigo-300">{isHi ? 'सार:' : 'Line Intuition:'}</strong>{' '}
+                {geminiExplain.data.lineSummary}
+              </p>
+              <p>
+                <strong className="text-emerald-300">{isHi ? 'क्यों:' : 'Why It Matters:'}</strong>{' '}
+                {geminiExplain.data.whyItMatters}
+              </p>
+              <p>
+                <strong className="text-amber-300">{isHi ? 'आसान उदाहरण:' : 'Analogy:'}</strong>{' '}
+                {geminiExplain.data.beginnerAnalogy}
+              </p>
+              <p>
+                <strong className="text-cyan-300">{isHi ? 'निष्पादन प्रभाव:' : 'Execution Effect:'}</strong>{' '}
+                {geminiExplain.data.executionTakeaway}
+              </p>
+              <p className="text-slate-300">
+                <strong className="text-purple-300">{isHi ? 'टिप:' : 'Memory / Flow Tip:'}</strong>{' '}
+                {geminiExplain.data.memoryOrFlowTip}
+              </p>
+            </div>
+          )}
+        </GeminiTutorBox>
+
         {/* Explain Like a Beginner */}
         <div className="rounded-xl border border-[#1E293B] bg-[#0B0F19] p-3 space-y-2">
           <div className="flex items-center gap-1.5 font-mono text-xs font-semibold text-amber-300">

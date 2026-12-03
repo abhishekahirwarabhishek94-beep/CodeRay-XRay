@@ -7,6 +7,9 @@ import {
   generateQualityTips,
 } from '../../engine/analysis/codeInsights';
 import { explainDiagnostics } from '../../engine/analysis/errorExplainer';
+import { InsightsErrorsAiResult, SummaryBigOAiResult } from '../../services/geminiAnalysis';
+import { useGeminiFeature } from '../../services/useGeminiFeature';
+import { GeminiTutorBox } from './GeminiTutorBox';
 
 interface InsightsAndErrorsViewProps {
   code: string;
@@ -15,6 +18,8 @@ interface InsightsAndErrorsViewProps {
   currentFrame: VisualizerFrame;
   explanationLang: ExplanationLanguage;
   aiAssistEnabled?: boolean;
+  aiConsentAccepted?: boolean;
+  onAcceptAiConsent?: () => void;
 }
 
 type InsightsSubTab = 'all' | 'summary' | 'errors' | 'complexity' | 'tips';
@@ -28,7 +33,8 @@ function areInsightsPropsEqual(
     prev.language !== next.language ||
     prev.frames !== next.frames ||
     prev.explanationLang !== next.explanationLang ||
-    prev.aiAssistEnabled !== next.aiAssistEnabled
+    prev.aiAssistEnabled !== next.aiAssistEnabled ||
+    prev.aiConsentAccepted !== next.aiConsentAccepted
   ) {
     return false;
   }
@@ -45,6 +51,8 @@ export const InsightsAndErrorsView: React.FC<InsightsAndErrorsViewProps> = React
   currentFrame,
   explanationLang,
   aiAssistEnabled = false,
+  aiConsentAccepted = false,
+  onAcceptAiConsent,
 }) => {
   const [subTab, setSubTab] = useState<InsightsSubTab>('all');
   const hasParseError = useMemo(
@@ -65,6 +73,36 @@ export const InsightsAndErrorsView: React.FC<InsightsAndErrorsViewProps> = React
 
   const definiteTips = useMemo(() => tips.filter((t) => t.kind === 'definite-issue'), [tips]);
   const optionalTips = useMemo(() => tips.filter((t) => t.kind === 'optional-improvement'), [tips]);
+
+  const geminiSummaryBigO = useGeminiFeature<SummaryBigOAiResult>({
+    mode: 'summary-bigo',
+    language,
+    explanationLang,
+    consentAccepted: aiAssistEnabled && aiConsentAccepted,
+    code,
+    staticTimeComplexityHint: complexity.timeComplexity,
+  });
+
+  const boundedDiagnostics = useMemo(
+    () =>
+      currentFrame.diagnostics.slice(0, 8).map((d) => ({
+        code: d.code,
+        severity: d.severity,
+        line: d.line,
+        message: d.message,
+      })),
+    [currentFrame.diagnostics]
+  );
+
+  const geminiInsightsErrors = useGeminiFeature<InsightsErrorsAiResult>({
+    mode: 'insights-errors',
+    language,
+    explanationLang,
+    consentAccepted: aiAssistEnabled && aiConsentAccepted,
+    code,
+    diagnostics: boundedDiagnostics,
+    haltedReasonHint: currentFrame.halted ? currentFrame.explanation : undefined,
+  });
 
   const showSummary = subTab === 'all' || subTab === 'summary';
   const showErrors = subTab === 'all' || subTab === 'errors';
@@ -304,6 +342,57 @@ export const InsightsAndErrorsView: React.FC<InsightsAndErrorsViewProps> = React
               </div>
             )}
 
+            {(showSummary || showComplexity) && (
+              <GeminiTutorBox
+                title={isHi ? 'Gemini सारांश और Big-O विश्लेषण' : 'Gemini AI Summary & Big-O'}
+                buttonLabel={isHi ? 'Gemini Summary & Big-O' : 'Analyze Summary & Big-O'}
+                explanationLang={explanationLang}
+                aiAssistEnabled={aiAssistEnabled}
+                aiConsentAccepted={aiConsentAccepted}
+                onEnableWithConsent={onAcceptAiConsent}
+                status={geminiSummaryBigO.status}
+                errorMessage={geminiSummaryBigO.errorMessage}
+                retryAfterSeconds={geminiSummaryBigO.retryAfterSeconds}
+                modelName={geminiSummaryBigO.modelName}
+                cached={geminiSummaryBigO.cached}
+                onRequest={geminiSummaryBigO.trigger}
+                onCancel={geminiSummaryBigO.cancel}
+              >
+                {geminiSummaryBigO.data && (
+                  <div className="rounded-lg border border-indigo-500/25 bg-[#0F1624] p-2.5 text-xs space-y-2 text-slate-200">
+                    <p>{geminiSummaryBigO.data.conciseSummary}</p>
+                    <div className="grid grid-cols-2 gap-2 font-mono">
+                      <div className="rounded border border-cyan-500/30 bg-[#0B0F19] p-2">
+                        <div className="text-[10px] text-slate-400 uppercase">AI Time Big-O</div>
+                        <div className="text-sm font-bold text-cyan-300">
+                          {geminiSummaryBigO.data.timeComplexity}
+                        </div>
+                      </div>
+                      <div className="rounded border border-emerald-500/30 bg-[#0B0F19] p-2">
+                        <div className="text-[10px] text-slate-400 uppercase">AI Space Big-O</div>
+                        <div className="text-sm font-bold text-emerald-300">
+                          {geminiSummaryBigO.data.spaceComplexity}
+                        </div>
+                      </div>
+                    </div>
+                    {geminiSummaryBigO.data.complexityReasoning.length > 0 && (
+                      <ul className="space-y-1 text-slate-300 list-disc list-inside">
+                        {geminiSummaryBigO.data.complexityReasoning.map((r, idx) => (
+                          <li key={idx}>{r}</li>
+                        ))}
+                      </ul>
+                    )}
+                    <p className="text-amber-200">
+                      <strong className="text-amber-300">
+                        {isHi ? 'सुधार सुझाव:' : 'Optimization Hint:'}
+                      </strong>{' '}
+                      {geminiSummaryBigO.data.optimizationHint}
+                    </p>
+                  </div>
+                )}
+              </GeminiTutorBox>
+            )}
+
             {showTips && (
               <div className="rounded-xl border border-[#1E293B] bg-[#0B0F19] p-3.5 space-y-2.5">
                 <div className="flex items-center justify-between">
@@ -360,36 +449,88 @@ export const InsightsAndErrorsView: React.FC<InsightsAndErrorsViewProps> = React
                   })}
                 </div>
 
-                {/* Offline AI Coaching Status / Summary */}
+                {/* Local Rule-Based Coaching Summary */}
                 <div className="mt-2 rounded-lg border border-[#1E293B] bg-[#0F1624] p-2.5 text-xs space-y-1">
                   <div className="flex items-center justify-between gap-2 font-mono text-[10px]">
                     <span className="font-semibold text-sky-300">
-                      {aiAssistEnabled
-                        ? isHi
-                          ? 'ऑफ़लाइन रूल-आधारित कोच सक्रिय (कोई API कुंजी नहीं)'
-                          : 'Offline Rule-Based Coach Active (Zero API Keys / No Network Calls)'
-                        : isHi
-                          ? 'वैकल्पिक AI सहायता बंद है (सेटिंग्स से बदलें)'
-                          : 'Optional AI Assistance: Disabled by default (100% deterministic local mode)'}
+                      {isHi
+                        ? 'स्थानीय रूल-आधारित सारांश (100% ऑफ़लाइन)'
+                        : 'Local Rule-Based Coaching Summary (Always Available Offline)'}
                     </span>
                   </div>
-                  {aiAssistEnabled && (
-                    <p className="text-slate-300 leading-relaxed">
-                      {isHi
-                        ? `त्वरित सारांश: ${summary.purpose.hi} अनुमानित जटिलता ${complexity.timeComplexity} (${complexity.confidence}) है। ${
-                            errorExplanations.length > 0
-                              ? `पहले लाइन ${errorExplanations[0].line} की समस्या सुधारें: ${errorExplanations[0].howToFix.hi}`
-                              : 'सभी मुख्य चरण सही चल रहे हैं — अलग-अलग इनपुट के साथ ड्राई रन आज़माएँ।'
-                          }`
-                        : `Takeaway: ${summary.purpose.en} Estimated time complexity is ${complexity.timeComplexity} (${complexity.confidence}). ${
-                            errorExplanations.length > 0
-                              ? `Focus first on Line ${errorExplanations[0].line}: ${errorExplanations[0].howToFix.en}`
-                              : 'Execution completed cleanly — test edge cases with Step / Variable Watch.'
-                          }`}
-                    </p>
-                  )}
+                  <p className="text-slate-300 leading-relaxed">
+                    {isHi
+                      ? `त्वरित सारांश: ${summary.purpose.hi} अनुमानित जटिलता ${complexity.timeComplexity} (${complexity.confidence}) है। ${
+                          errorExplanations.length > 0
+                            ? `पहले लाइन ${errorExplanations[0].line} की समस्या सुधारें: ${errorExplanations[0].howToFix.hi}`
+                            : 'सभी मुख्य चरण सही चल रहे हैं — अलग-अलग इनपुट के साथ ड्राई रन आज़माएँ।'
+                        }`
+                      : `Takeaway: ${summary.purpose.en} Estimated time complexity is ${complexity.timeComplexity} (${complexity.confidence}). ${
+                          errorExplanations.length > 0
+                            ? `Focus first on Line ${errorExplanations[0].line}: ${errorExplanations[0].howToFix.en}`
+                            : 'Execution completed cleanly — test edge cases with Step / Variable Watch.'
+                        }`}
+                  </p>
                 </div>
               </div>
+            )}
+
+            {(showErrors || showTips) && (
+              <GeminiTutorBox
+                title={isHi ? 'Gemini AI त्रुटि और कोड सुझाव' : 'Gemini AI Insights & Errors'}
+                buttonLabel={isHi ? 'Gemini से त्रुटि जाँचें' : 'Diagnose Insights & Errors'}
+                explanationLang={explanationLang}
+                aiAssistEnabled={aiAssistEnabled}
+                aiConsentAccepted={aiConsentAccepted}
+                onEnableWithConsent={onAcceptAiConsent}
+                status={geminiInsightsErrors.status}
+                errorMessage={geminiInsightsErrors.errorMessage}
+                retryAfterSeconds={geminiInsightsErrors.retryAfterSeconds}
+                modelName={geminiInsightsErrors.modelName}
+                cached={geminiInsightsErrors.cached}
+                onRequest={geminiInsightsErrors.trigger}
+                onCancel={geminiInsightsErrors.cancel}
+              >
+                {geminiInsightsErrors.data && (
+                  <div className="rounded-lg border border-indigo-500/25 bg-[#0F1624] p-2.5 text-xs space-y-2 text-slate-200">
+                    <p>{geminiInsightsErrors.data.overallAssessment}</p>
+                    {geminiInsightsErrors.data.prioritizedFixes.length > 0 && (
+                      <div className="space-y-1.5">
+                        <div className="font-mono text-[10px] uppercase text-red-300 font-semibold">
+                          {isHi ? 'प्राथमिक सुधार' : 'Prioritized Fixes'}
+                        </div>
+                        {geminiInsightsErrors.data.prioritizedFixes.map((fix, idx) => (
+                          <div
+                            key={`${fix.line}-${idx}`}
+                            className="rounded border border-red-500/35 bg-red-950/15 p-2 space-y-1"
+                          >
+                            <div className="font-mono font-semibold text-red-200 flex items-center justify-between">
+                              <span>{fix.title}</span>
+                              <span className="text-[10px] text-red-300">L{fix.line}</span>
+                            </div>
+                            <p className="text-slate-300">{fix.rootCause}</p>
+                            <p className="text-emerald-200">
+                              <strong className="text-emerald-300">Fix:</strong> {fix.howToFix}
+                            </p>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    {geminiInsightsErrors.data.qualityImprovements.length > 0 && (
+                      <div className="space-y-1">
+                        <div className="font-mono text-[10px] uppercase text-emerald-300 font-semibold">
+                          {isHi ? 'गुणवत्ता सुधार' : 'Quality Improvements'}
+                        </div>
+                        <ul className="space-y-1 text-slate-300 list-disc list-inside">
+                          {geminiInsightsErrors.data.qualityImprovements.map((q, idx) => (
+                            <li key={idx}>{q}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </GeminiTutorBox>
             )}
           </div>
         )}

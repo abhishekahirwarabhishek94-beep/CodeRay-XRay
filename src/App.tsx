@@ -67,6 +67,7 @@ export function App() {
   const [language, setLanguage] = useState<LanguageId>('cpp');
   const [selectedPresetId, setSelectedPresetId] = useState<string>(initialLang.presets[0].id);
   const [code, setCode] = useState<string>(initialLang.presets[0].code);
+  const [stdinText, setStdinText] = useState<string>('');
   const [stepIndex, setStepIndex] = useState<number>(0);
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [playSpeedMs, setPlaySpeedMs] = useState<number>(750);
@@ -84,6 +85,9 @@ export function App() {
   const [aiAssistEnabled, setAiAssistEnabled] = useState<boolean>(
     initialPrefs.aiAssistEnabled
   );
+  const [aiConsentAccepted, setAiConsentAccepted] = useState<boolean>(
+    initialPrefs.aiConsentAccepted
+  );
 
   const handleChangeExplanationLang = useCallback((lang: ExplanationLanguage) => {
     setExplanationLang(lang);
@@ -100,19 +104,35 @@ export function App() {
     saveSandboxPreference('aiAssistEnabled', enabled);
   }, []);
 
+  const handleAcceptAiConsent = useCallback(() => {
+    setAiConsentAccepted(true);
+    setAiAssistEnabled(true);
+    saveSandboxPreference('aiConsentAccepted', true);
+    saveSandboxPreference('aiAssistEnabled', true);
+  }, []);
+
+  const handleRevokeAiConsent = useCallback(() => {
+    setAiConsentAccepted(false);
+    setAiAssistEnabled(false);
+    saveSandboxPreference('aiConsentAccepted', false);
+    saveSandboxPreference('aiAssistEnabled', false);
+  }, []);
+
   const langConfig = useMemo(() => getLanguageConfig(language), [language]);
   const [committedTrace, setCommittedTrace] = useState<CommittedTraceSnapshot>(() => ({
     language: initialLang.id,
     code: initialLang.presets[0].code,
-    result: initialLang.trace(initialLang.presets[0].code),
+    stdin: '',
+    result: initialLang.trace(initialLang.presets[0].code, ''),
   }));
 
   const exportTimerRef = useRef<number | null>(null);
+  const autoRunAfterInputRef = useRef<boolean>(false);
   const traceControllerRef = useRef<DebouncedTraceController | null>(null);
   const getTraceController = useCallback(() => {
     if (!traceControllerRef.current) {
       traceControllerRef.current = createDebouncedTraceController(
-        (lang, src) => getLanguageConfig(lang).trace(src),
+        (lang, src, input = '') => getLanguageConfig(lang).trace(src, input),
         (snapshot) => setCommittedTrace(snapshot)
       );
     }
@@ -149,12 +169,14 @@ export function App() {
   }, []);
 
   const isTracePending =
-    committedTrace.language !== language || committedTrace.code !== code;
+    committedTrace.language !== language ||
+    committedTrace.code !== code ||
+    committedTrace.stdin !== stdinText;
   const activeCode = isTracePending ? committedTrace.code : code;
   const activeParseError = isTracePending ? undefined : committedTrace.result.parseError;
   const frames = useMemo(() => {
     if (isTracePending) {
-      return [createPendingFrame(language, 'Editing code — updating execution trace…')];
+      return [createPendingFrame(language, 'Updating execution trace…')];
     }
     return committedTrace.result.frames.length > 0
       ? committedTrace.result.frames
@@ -166,7 +188,11 @@ export function App() {
   const prevFrame = safeStepIndex > 0 ? frames[safeStepIndex - 1] : undefined;
 
   const ensureFreshTrace = useCallback(() => {
-    if (committedTrace.language === language && committedTrace.code === code) {
+    if (
+      committedTrace.language === language &&
+      committedTrace.code === code &&
+      committedTrace.stdin === stdinText
+    ) {
       return {
         frames:
           committedTrace.result.frames.length > 0
@@ -175,54 +201,89 @@ export function App() {
       };
     }
     const fresh =
-      getTraceController().flush() ?? getTraceController().runImmediate(language, code);
+      getTraceController().flush() ?? getTraceController().runImmediate(language, code, stdinText);
     return {
       frames:
         fresh.result.frames.length > 0
           ? fresh.result.frames
           : [createPendingFrame(language, 'Ready to execute.')],
     };
-  }, [committedTrace, language, code, getTraceController]);
+  }, [committedTrace, language, code, stdinText, getTraceController]);
 
   const handleSelectLanguage = useCallback(
     (nextLang: LanguageId) => {
       const cfg = getLanguageConfig(nextLang);
+      autoRunAfterInputRef.current = false;
       setIsPlaying(false);
       setLanguage(cfg.id);
       setSelectedPresetId(cfg.presets[0].id);
       setCode(cfg.presets[0].code);
       setStepIndex(0);
-      getTraceController().runImmediate(cfg.id, cfg.presets[0].code);
+      getTraceController().runImmediate(cfg.id, cfg.presets[0].code, stdinText);
     },
-    [getTraceController]
+    [getTraceController, stdinText]
   );
 
   const handleSelectPreset = useCallback(
     (id: string) => {
       const found = langConfig.presets.find((p) => p.id === id);
       if (!found) return;
+      autoRunAfterInputRef.current = false;
       setIsPlaying(false);
       setSelectedPresetId(found.id);
       setCode(found.code);
       setStepIndex(0);
-      getTraceController().runImmediate(language, found.code);
+      getTraceController().runImmediate(language, found.code, stdinText);
     },
-    [langConfig, language, getTraceController]
+    [langConfig, language, stdinText, getTraceController]
   );
 
   const handleCodeChange = useCallback(
     (nextCode: string) => {
+      autoRunAfterInputRef.current = false;
       setIsPlaying(false);
       setCode(nextCode);
       setStepIndex(0);
       const matched = langConfig.presets.find((p) => p.code === nextCode);
       setSelectedPresetId(matched ? matched.id : 'custom');
-      getTraceController().schedule(language, nextCode);
+      getTraceController().schedule(language, nextCode, stdinText);
     },
-    [langConfig, language, getTraceController]
+    [langConfig, language, stdinText, getTraceController]
+  );
+
+  const handleStdinChange = useCallback(
+    (nextStdin: string) => {
+      autoRunAfterInputRef.current = false;
+      setIsPlaying(false);
+      setStdinText(nextStdin);
+      setStepIndex(0);
+      getTraceController().schedule(language, code, nextStdin);
+    },
+    [language, code, getTraceController]
+  );
+
+  const handleSubmitInteractiveInput = useCallback(
+    (entry: string) => {
+      setIsPlaying(false);
+      const nextStdin =
+        stdinText.length === 0
+          ? entry
+          : stdinText.endsWith('\n')
+            ? `${stdinText}${entry}`
+            : `${stdinText}\n${entry}`;
+      const pausedStep = safeStepIndex;
+      setStdinText(nextStdin);
+      const fresh = getTraceController().runImmediate(language, code, nextStdin);
+      const targetIdx = autoRunAfterInputRef.current
+        ? fresh.result.frames.length - 1
+        : Math.min(pausedStep, fresh.result.frames.length - 1);
+      setStepIndex(Math.max(0, targetIdx));
+    },
+    [stdinText, safeStepIndex, getTraceController, language, code]
   );
 
   const handleReset = useCallback(() => {
+    autoRunAfterInputRef.current = false;
     setIsPlaying(false);
     setStepIndex(0);
     if (isTracePending) {
@@ -231,16 +292,19 @@ export function App() {
   }, [isTracePending, ensureFreshTrace]);
 
   const handleStepForward = useCallback(() => {
+    autoRunAfterInputRef.current = false;
     const fresh = ensureFreshTrace();
     setStepIndex((prev) => Math.min(fresh.frames.length - 1, prev + 1));
   }, [ensureFreshTrace]);
 
   const handleStepBackward = useCallback(() => {
+    autoRunAfterInputRef.current = false;
     setIsPlaying(false);
     setStepIndex((prev) => Math.max(0, prev - 1));
   }, []);
 
   const handleRunAll = useCallback(() => {
+    autoRunAfterInputRef.current = true;
     setIsPlaying(false);
     const fresh = ensureFreshTrace();
     setStepIndex(fresh.frames.length - 1);
@@ -432,6 +496,9 @@ export function App() {
         onChangeLearningDock={handleChangeLearningDock}
         aiAssistEnabled={aiAssistEnabled}
         onChangeAiAssistEnabled={handleChangeAiAssistEnabled}
+        aiConsentAccepted={aiConsentAccepted}
+        onAcceptAiConsent={handleAcceptAiConsent}
+        onRevokeAiConsent={handleRevokeAiConsent}
       />
 
       {/* Main Responsive Workspace */}
@@ -472,6 +539,9 @@ export function App() {
                 language={language}
                 code={code}
                 onChangeCode={handleCodeChange}
+                stdin={stdinText}
+                onChangeStdin={handleStdinChange}
+                onSubmitInteractiveInput={handleSubmitInteractiveInput}
                 currentFrame={currentFrame}
                 stepIndex={safeStepIndex}
                 totalFrames={frames.length}
@@ -551,6 +621,8 @@ export function App() {
                     explanationLang={explanationLang}
                     onChangeExplanationLang={handleChangeExplanationLang}
                     aiAssistEnabled={aiAssistEnabled}
+                    aiConsentAccepted={aiConsentAccepted}
+                    onAcceptAiConsent={handleAcceptAiConsent}
                     isMaximized={isLearningMaximized}
                     onToggleMaximize={handleToggleLearningMaximize}
                     onClose={handleCloseLearningPanel}
@@ -600,6 +672,8 @@ export function App() {
                     explanationLang={explanationLang}
                     onChangeExplanationLang={handleChangeExplanationLang}
                     aiAssistEnabled={aiAssistEnabled}
+                    aiConsentAccepted={aiConsentAccepted}
+                    onAcceptAiConsent={handleAcceptAiConsent}
                     isMaximized={isLearningMaximized}
                     onToggleMaximize={handleToggleLearningMaximize}
                     onClose={handleCloseLearningPanel}
