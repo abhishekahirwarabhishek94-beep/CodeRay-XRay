@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   History,
   Eye,
@@ -13,6 +13,13 @@ import {
 } from 'lucide-react';
 import { ExplanationLanguage, VisualizerFrame } from '../../engine/types';
 import { buildVariableWatch } from '../../engine/analysis/variableWatch';
+import {
+  computeStepScrollTop,
+  computeVirtualWindow,
+  DEFAULT_TIMELINE_VIEWPORT_HEIGHT,
+  TIMELINE_ROW_HEIGHT,
+  TIMELINE_ROW_STRIDE,
+} from '../../utils/virtualWindow';
 
 interface DryRunTimelineProps {
   frames: VisualizerFrame[];
@@ -38,6 +45,85 @@ export const DryRunTimeline: React.FC<DryRunTimelineProps> = React.memo(({
   const isHi = explanationLang === 'hi';
   const atStart = stepIndex <= 0;
   const atEnd = stepIndex >= frames.length - 1;
+
+  const listContainerRef = useRef<HTMLDivElement>(null);
+  const [scrollTop, setScrollTop] = useState<number>(
+    () => computeStepScrollTop(stepIndex, frames.length, 0, DEFAULT_TIMELINE_VIEWPORT_HEIGHT) ?? 0
+  );
+  const [viewportHeight, setViewportHeight] = useState<number>(DEFAULT_TIMELINE_VIEWPORT_HEIGHT);
+
+  useLayoutEffect(() => {
+    const el = listContainerRef.current;
+    if (!el) return;
+
+    const measure = () => {
+      if (el.clientHeight > 0) {
+        setViewportHeight(el.clientHeight);
+      }
+    };
+    measure();
+
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  useLayoutEffect(() => {
+    const el = listContainerRef.current;
+    if (!el) return;
+    const h = el.clientHeight > 0 ? el.clientHeight : viewportHeight;
+    const nextTop = computeStepScrollTop(stepIndex, frames.length, el.scrollTop, h);
+    if (nextTop !== null) {
+      el.scrollTop = nextTop;
+      setScrollTop(nextTop);
+    }
+  }, [stepIndex, frames.length, viewportHeight]);
+
+  const handleListScroll = useCallback((e: React.UIEvent<HTMLDivElement>) => {
+    setScrollTop(e.currentTarget.scrollTop);
+  }, []);
+
+  const virtualWindow = useMemo(
+    () =>
+      computeVirtualWindow({
+        totalItems: frames.length,
+        scrollTop,
+        viewportHeight,
+      }),
+    [frames.length, scrollTop, viewportHeight]
+  );
+
+  const visibleFrames = useMemo(() => {
+    if (virtualWindow.endIndex < virtualWindow.startIndex) return [];
+    const slice: { frame: VisualizerFrame; idx: number }[] = [];
+    for (let i = virtualWindow.startIndex; i <= virtualWindow.endIndex; i++) {
+      slice.push({ frame: frames[i], idx: i });
+    }
+    return slice;
+  }, [frames, virtualWindow.startIndex, virtualWindow.endIndex]);
+
+  const handleHistoryKeyDown = useCallback(
+    (e: React.KeyboardEvent<HTMLDivElement>) => {
+      if (frames.length === 0) return;
+      let targetIdx: number | null = null;
+      if (e.key === 'ArrowDown') targetIdx = Math.min(frames.length - 1, stepIndex + 1);
+      else if (e.key === 'ArrowUp') targetIdx = Math.max(0, stepIndex - 1);
+      else if (e.key === 'Home') targetIdx = 0;
+      else if (e.key === 'End') targetIdx = frames.length - 1;
+
+      if (targetIdx !== null && targetIdx !== stepIndex) {
+        e.preventDefault();
+        onSelectStep(targetIdx);
+        requestAnimationFrame(() => {
+          const btn = listContainerRef.current?.querySelector<HTMLButtonElement>(
+            `[data-step-index="${targetIdx}"]`
+          );
+          btn?.focus();
+        });
+      }
+    },
+    [frames.length, stepIndex, onSelectStep]
+  );
 
   const stateLabel = currentFrame?.halted
     ? isHi
@@ -132,41 +218,70 @@ export const DryRunTimeline: React.FC<DryRunTimelineProps> = React.memo(({
             </span>
           </div>
 
-          <div className="flex-1 overflow-auto p-2 space-y-1.5">
-            {frames.map((frame, idx) => {
-              const isActive = idx === stepIndex;
-              const isPast = idx < stepIndex;
-              return (
-                <button
-                  key={frame.stepIndex}
-                  type="button"
-                  onClick={() => onSelectStep(idx)}
-                  className={`w-full text-left px-2.5 py-2 rounded-lg border text-xs transition-colors flex items-start gap-2 ${
-                    isActive
-                      ? frame.halted
-                        ? 'border-red-500/70 bg-red-950/30 text-red-100'
-                        : 'border-cyan-400/70 bg-cyan-500/15 text-slate-100'
-                      : isPast
-                        ? 'border-[#1E293B] bg-[#0F1624]/60 text-slate-300 hover:bg-slate-800/60'
-                        : 'border-[#1E293B]/60 bg-[#0B0F19] text-slate-400 hover:bg-slate-800/40'
-                  }`}
-                >
-                  <span
-                    className={`shrink-0 px-1.5 py-0.5 rounded font-mono text-[10px] font-bold ${
-                      frame.halted
-                        ? 'bg-red-500/20 text-red-300'
-                        : isActive
-                          ? 'bg-cyan-500/25 text-cyan-300'
-                          : 'bg-slate-800 text-slate-400'
-                    }`}
-                  >
-                    #{idx + 1} · L{frame.line}
-                  </span>
-                  <span className="flex-1 leading-snug">{frame.explanation}</span>
-                  {frame.halted && <OctagonAlert className="w-3.5 h-3.5 text-red-400 shrink-0 mt-0.5" />}
-                </button>
-              );
-            })}
+          <div
+            ref={listContainerRef}
+            onScroll={handleListScroll}
+            onKeyDown={handleHistoryKeyDown}
+            role="listbox"
+            aria-label={isHi ? 'ड्राई रन निष्पादन इतिहास' : 'Dry Run Execution History'}
+            className="flex-1 overflow-auto p-2 focus:outline-none"
+          >
+            {frames.length === 0 ? (
+              <div className="h-full flex items-center justify-center text-xs font-mono text-slate-500 p-4 text-center">
+                {isHi ? 'अभी कोई चरण उपलब्ध नहीं है।' : 'No execution steps recorded yet.'}
+              </div>
+            ) : (
+              <div
+                style={{ height: virtualWindow.totalHeight, position: 'relative' }}
+                className="w-full"
+              >
+                {visibleFrames.map(({ frame, idx }) => {
+                  const isActive = idx === stepIndex;
+                  const isPast = idx < stepIndex;
+                  return (
+                    <button
+                      key={frame.stepIndex}
+                      type="button"
+                      role="option"
+                      aria-selected={isActive}
+                      data-step-index={idx}
+                      title={frame.explanation}
+                      onClick={() => onSelectStep(idx)}
+                      style={{
+                        position: 'absolute',
+                        top: idx * TIMELINE_ROW_STRIDE,
+                        left: 0,
+                        right: 0,
+                        height: TIMELINE_ROW_HEIGHT,
+                      }}
+                      className={`w-full text-left px-2.5 rounded-lg border text-xs transition-colors flex items-center gap-2 ${
+                        isActive
+                          ? frame.halted
+                            ? 'border-red-500/70 bg-red-950/30 text-red-100'
+                            : 'border-cyan-400/70 bg-cyan-500/15 text-slate-100'
+                          : isPast
+                            ? 'border-[#1E293B] bg-[#0F1624]/60 text-slate-300 hover:bg-slate-800/60'
+                            : 'border-[#1E293B]/60 bg-[#0B0F19] text-slate-400 hover:bg-slate-800/40'
+                      }`}
+                    >
+                      <span
+                        className={`shrink-0 px-1.5 py-0.5 rounded font-mono text-[10px] font-bold ${
+                          frame.halted
+                            ? 'bg-red-500/20 text-red-300'
+                            : isActive
+                              ? 'bg-cyan-500/25 text-cyan-300'
+                              : 'bg-slate-800 text-slate-400'
+                        }`}
+                      >
+                        #{idx + 1} · L{frame.line}
+                      </span>
+                      <span className="flex-1 truncate leading-snug">{frame.explanation}</span>
+                      {frame.halted && <OctagonAlert className="w-3.5 h-3.5 text-red-400 shrink-0" />}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
         </div>
 
