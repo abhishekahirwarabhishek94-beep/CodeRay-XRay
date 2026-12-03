@@ -15,7 +15,7 @@ interface CompareCodeViewProps {
   explanationLang: ExplanationLanguage;
 }
 
-export const CompareCodeView: React.FC<CompareCodeViewProps> = ({
+export const CompareCodeView: React.FC<CompareCodeViewProps> = React.memo(({
   editorCode,
   language,
   explanationLang,
@@ -304,4 +304,4 @@ export const CompareCodeView: React.FC<CompareCodeViewProps> = ({
       </div>
     </div>
   );
-};
+});

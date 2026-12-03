@@ -182,13 +182,39 @@ function tokenizeHtmlCssLine(line: string): SpanToken[] {
   return tokens;
 }
 
+const MAX_HIGHLIGHT_CACHE = 1000;
+const highlightCache = new Map<string, React.ReactNode>();
+
+export function clearHighlightCache(): void {
+  highlightCache.clear();
+}
+
 export function renderHighlightedLine(line: string, language: LanguageId = 'cpp'): React.ReactNode {
   if (line.length === 0) return '\u00A0';
+
+  const cacheKey = `${language}\0${line}`;
+  const cached = highlightCache.get(cacheKey);
+  if (cached !== undefined) {
+    // Refresh LRU order on cache hit
+    highlightCache.delete(cacheKey);
+    highlightCache.set(cacheKey, cached);
+    return cached;
+  }
+
   const spans =
     language === 'htmlcss' ? tokenizeHtmlCssLine(line) : tokenizeCodeLine(line, language);
-  return spans.map((tok, idx) => (
+  const rendered = spans.map((tok, idx) => (
     <span key={idx} className={tok.className}>
       {tok.text}
     </span>
   ));
+
+  if (highlightCache.size >= MAX_HIGHLIGHT_CACHE) {
+    const oldestKey = highlightCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      highlightCache.delete(oldestKey);
+    }
+  }
+  highlightCache.set(cacheKey, rendered);
+  return rendered;
 }

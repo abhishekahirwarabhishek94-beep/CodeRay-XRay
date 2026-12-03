@@ -46,7 +46,7 @@ const STDOUT_LABEL: Record<LanguageId, string> = {
   htmlcss: 'DOM & Style Status',
 };
 
-export const CodeEditorPane: React.FC<CodeEditorPaneProps> = ({
+export const CodeEditorPane: React.FC<CodeEditorPaneProps> = React.memo(({
   language,
   code,
   onChangeCode,
@@ -73,6 +73,10 @@ export const CodeEditorPane: React.FC<CodeEditorPaneProps> = ({
   const langCfg = getLanguageConfig(language);
   const isDomMode = language === 'htmlcss';
   const lines = useMemo(() => code.split(/\r?\n/), [code]);
+  const highlightedLines = useMemo(
+    () => lines.map((lineText) => renderHighlightedLine(lineText, language)),
+    [lines, language]
+  );
   const activeLine = isDomMode ? -1 : currentFrame.line;
   const atStart = stepIndex <= 0;
   const atEnd = stepIndex >= totalFrames - 1;
@@ -281,7 +285,7 @@ export const CodeEditorPane: React.FC<CodeEditorPaneProps> = ({
             aria-hidden="true"
             className="absolute inset-0 overflow-hidden pointer-events-none py-3"
           >
-            {lines.map((lineText, idx) => {
+            {lines.map((_, idx) => {
               const lineNum = idx + 1;
               const isActive = lineNum === activeLine;
               const isHaltedLine = isActive && currentFrame.halted;
@@ -296,7 +300,7 @@ export const CodeEditorPane: React.FC<CodeEditorPaneProps> = ({
                         : 'border-l-4 border-transparent'
                   }`}
                 >
-                  {renderHighlightedLine(lineText, language)}
+                  {highlightedLines[idx]}
                 </div>
               );
             })}
@@ -474,4 +478,4 @@ export const CodeEditorPane: React.FC<CodeEditorPaneProps> = ({
       </div>
     </section>
   );
-};
+});

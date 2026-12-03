@@ -24,7 +24,7 @@ interface DryRunTimelineProps {
   explanationLang: ExplanationLanguage;
 }
 
-export const DryRunTimeline: React.FC<DryRunTimelineProps> = ({
+export const DryRunTimeline: React.FC<DryRunTimelineProps> = React.memo(({
   frames,
   stepIndex,
   onSelectStep,
@@ -254,4 +254,4 @@ export const DryRunTimeline: React.FC<DryRunTimelineProps> = ({
       </div>
     </div>
   );
-};
+});

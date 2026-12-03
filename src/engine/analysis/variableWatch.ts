@@ -1,13 +1,42 @@
-import { VisualizerFrame, WatchedVariable } from '../types';
+import { HeapBlock, HeapObjectSnapshot, StackVariable, VisualizerFrame, WatchedVariable } from '../types';
+
+interface FrameLookupIndex {
+  stackTargetByAddress: Map<string, StackVariable>;
+  heapBlockByAddress: Map<string, HeapBlock>;
+  heapObjectById: Map<string, HeapObjectSnapshot>;
+}
+
+function buildFrameLookupIndex(frame: VisualizerFrame): FrameLookupIndex {
+  const stackTargetByAddress = new Map<string, StackVariable>();
+  for (const sf of frame.stackFrames) {
+    for (const sv of sf.variables) {
+      if (!sv.isReference && !stackTargetByAddress.has(sv.address)) {
+        stackTargetByAddress.set(sv.address, sv);
+      }
+    }
+  }
+
+  const heapBlockByAddress = new Map<string, HeapBlock>();
+  for (const b of frame.heapBlocks) {
+    heapBlockByAddress.set(b.address, b);
+  }
+
+  const heapObjectById = new Map<string, HeapObjectSnapshot>();
+  if (frame.heapObjects) {
+    for (const o of frame.heapObjects) {
+      heapObjectById.set(o.id, o);
+    }
+  }
+
+  return { stackTargetByAddress, heapBlockByAddress, heapObjectById };
+}
 
 function resolveDisplayWithTarget(
   frame: VisualizerFrame,
-  varId: string,
-  baseValue: string,
-  targetObjectId?: string
+  index: FrameLookupIndex,
+  stackVar: StackVariable
 ): { value: string; mem: string } {
-  const stackVar = frame.stackFrames.flatMap((f) => f.variables).find((v) => v.id === varId);
-  if (!stackVar) return { value: baseValue, mem: 'stack' };
+  const baseValue = stackVar.value;
 
   if (frame.mode === 'raw-memory') {
     const status = stackVar.pointerTargetStatus;
@@ -18,7 +47,7 @@ function resolveDisplayWithTarget(
       if (status === 'uninitialized') {
         return { value: baseValue, mem: `${stackVar.address} (uninitialized)` };
       }
-      const heapHit = frame.heapBlocks.find((b) => b.address === baseValue);
+      const heapHit = index.heapBlockByAddress.get(baseValue);
       if (heapHit) {
         const preview = heapHit.isArray ? `[${heapHit.values.join(', ')}]` : heapHit.values[0];
         return {
@@ -26,9 +55,7 @@ function resolveDisplayWithTarget(
           mem: `${stackVar.address} -> ${baseValue} [${heapHit.status}: ${preview}]`,
         };
       }
-      const stackTarget = frame.stackFrames
-        .flatMap((f) => f.variables)
-        .find((sv) => sv.address === baseValue && !sv.isReference);
+      const stackTarget = index.stackTargetByAddress.get(baseValue);
       if (stackTarget) {
         return {
           value: baseValue,
@@ -47,8 +74,8 @@ function resolveDisplayWithTarget(
   }
 
   // Object-graph mode (Python, Java, JS)
-  if (targetObjectId && frame.heapObjects) {
-    const obj = frame.heapObjects.find((o) => o.id === targetObjectId);
+  if (stackVar.targetObjectId) {
+    const obj = index.heapObjectById.get(stackVar.targetObjectId);
     if (obj) {
       const preview = obj.scalarPreview ?? obj.entries.map((e) => `${e.key}:${e.value}`).join(', ');
       return {
@@ -66,11 +93,13 @@ export function buildVariableWatch(frames: VisualizerFrame[], stepIndex: number)
   if (!current) return [];
   const prev = stepIndex > 0 ? frames[stepIndex - 1] : undefined;
 
+  const currentIndex = buildFrameLookupIndex(current);
   const prevMap = new Map<string, { value: string; mem: string }>();
   if (prev) {
+    const prevIndex = buildFrameLookupIndex(prev);
     for (const sf of prev.stackFrames) {
       for (const v of sf.variables) {
-        const resolved = resolveDisplayWithTarget(prev, v.id, v.value, v.targetObjectId);
+        const resolved = resolveDisplayWithTarget(prev, prevIndex, v);
         prevMap.set(`${sf.name}::${v.name}`, resolved);
       }
     }
@@ -79,7 +108,7 @@ export function buildVariableWatch(frames: VisualizerFrame[], stepIndex: number)
   const watched: WatchedVariable[] = [];
   for (const sf of current.stackFrames) {
     for (const v of sf.variables) {
-      const resolved = resolveDisplayWithTarget(current, v.id, v.value, v.targetObjectId);
+      const resolved = resolveDisplayWithTarget(current, currentIndex, v);
       const key = `${sf.name}::${v.name}`;
       const prevEntry = prevMap.get(key);
       const isNew = prev ? !prevEntry : true;

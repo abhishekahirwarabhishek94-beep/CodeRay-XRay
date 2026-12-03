@@ -17,11 +17,12 @@ import {
   DebouncedTraceController,
   getModeForLanguage,
 } from './utils/debouncedTrace';
-import { TopNav } from './components/TopNav';
+import { TopNav as RawTopNav } from './components/TopNav';
 import { CodeEditorPane } from './components/CodeEditorPane';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { MemoryCanvasPane as RawMemoryCanvasPane } from './components/MemoryCanvasPane';
 
+const TopNav = React.memo(RawTopNav);
 const MemoryCanvasPane = React.memo(RawMemoryCanvasPane);
 
 const ObjectGraphCanvasPane = lazy(() =>
@@ -105,6 +106,7 @@ export function App() {
     result: initialLang.trace(initialLang.presets[0].code),
   }));
 
+  const exportTimerRef = useRef<number | null>(null);
   const traceControllerRef = useRef<DebouncedTraceController | null>(null);
   const getTraceController = useCallback(() => {
     if (!traceControllerRef.current) {
@@ -121,8 +123,20 @@ export function App() {
     return () => {
       traceControllerRef.current?.dispose();
       traceControllerRef.current = null;
+      if (exportTimerRef.current !== null) {
+        window.clearTimeout(exportTimerRef.current);
+        exportTimerRef.current = null;
+      }
     };
   }, [getTraceController]);
+
+  const handleToggleLearningPanel = useCallback(() => {
+    setShowLearningPanel((prev) => !prev);
+  }, []);
+
+  const handleCloseLearningPanel = useCallback(() => {
+    setShowLearningPanel(false);
+  }, []);
 
   const isTracePending =
     committedTrace.language !== language || committedTrace.code !== code;
@@ -288,7 +302,13 @@ export function App() {
     URL.revokeObjectURL(url);
 
     setExportSuccess(true);
-    window.setTimeout(() => setExportSuccess(false), 1800);
+    if (exportTimerRef.current !== null) {
+      window.clearTimeout(exportTimerRef.current);
+    }
+    exportTimerRef.current = window.setTimeout(() => {
+      exportTimerRef.current = null;
+      setExportSuccess(false);
+    }, 1800);
   }, [ensureFreshTrace, stepIndex, language, selectedPresetId, code]);
 
   // Auto-Play timer for stepping languages
@@ -378,7 +398,7 @@ export function App() {
         explanationLang={explanationLang}
         onChangeExplanationLang={handleChangeExplanationLang}
         showLearningPanel={showLearningPanel}
-        onToggleLearningPanel={() => setShowLearningPanel((prev) => !prev)}
+        onToggleLearningPanel={handleToggleLearningPanel}
         learningDock={learningDock}
         onChangeLearningDock={handleChangeLearningDock}
         aiAssistEnabled={aiAssistEnabled}
@@ -480,7 +500,7 @@ export function App() {
                     explanationLang={explanationLang}
                     onChangeExplanationLang={handleChangeExplanationLang}
                     aiAssistEnabled={aiAssistEnabled}
-                    onClose={() => setShowLearningPanel(false)}
+                    onClose={handleCloseLearningPanel}
                   />
                 </Suspense>
               </ErrorBoundary>
@@ -521,7 +541,7 @@ export function App() {
                     explanationLang={explanationLang}
                     onChangeExplanationLang={handleChangeExplanationLang}
                     aiAssistEnabled={aiAssistEnabled}
-                    onClose={() => setShowLearningPanel(false)}
+                    onClose={handleCloseLearningPanel}
                   />
                 </Suspense>
               </ErrorBoundary>
