@@ -141,7 +141,31 @@ export function explainDiagnostics(
       };
     }
 
-    if (d.code === 'DOUBLE_FREE' || d.code === 'INVALID_DELETE') {
+    if (d.code === 'DOUBLE_FREE') {
+      const addrNote = d.relatedAddress ? ` (${d.relatedAddress})` : '';
+      return {
+        diagnosticId: d.id,
+        line: d.line,
+        category: 'runtime',
+        severity: d.severity,
+        title: d.title,
+        whereOccurred,
+        whatWentWrong: {
+          en: `${d.message}${addrNote}`,
+          hi: `लाइन ${d.line} पर Double Free${addrNote}: पहले से free किए जा चुके Heap ब्लॉक को दोबारा delete/free किया गया।`,
+        },
+        whyHappened: {
+          en: 'A dynamic Heap allocation can only be released once. Freeing the same address a second time corrupts allocator metadata and causes undefined behavior.',
+          hi: 'किसी भी Heap मेमोरी को केवल एक बार ही free किया जा सकता है। एक ही पते को दोबारा free करने से मेमोरी मैनेजर क्रैश हो सकता है।',
+        },
+        howToFix: {
+          en: `Assign ${d.relatedVar ?? 'the pointer'} = nullptr; immediately after deleting/freeing so any accidental second free is harmless.`,
+          hi: `delete/free के तुरंत बाद ${d.relatedVar ?? 'पॉइंटर'} = nullptr; सेट करें ताकि गलती से दोबारा free न हो।`,
+        },
+      };
+    }
+
+    if (d.code === 'INVALID_DELETE') {
       return {
         diagnosticId: d.id,
         line: d.line,
@@ -151,15 +175,15 @@ export function explainDiagnostics(
         whereOccurred,
         whatWentWrong: {
           en: d.message,
-          hi: `लाइन ${d.line} पर अमान्य free/delete: एक ही ब्लॉक को दोबारा free करने या Stack मेमोरी free करने की कोशिश हुई।`,
+          hi: `लाइन ${d.line} पर अमान्य free/delete: Stack मेमोरी या गलत पॉइंटर को free करने की कोशिश हुई।`,
         },
         whyHappened: {
-          en: 'Each Heap allocation can only be freed once, and Stack variables are managed automatically (never freed manually).',
-          hi: 'Heap मेमोरी को केवल एक बार ही free किया जा सकता है, और Stack वेरिएबल्स को मैन्युअल रूप से free नहीं किया जाता।',
+          en: 'delete / free() must only receive the exact start address of a live Heap allocation (never Stack variables or mismatched new[] / delete).',
+          hi: 'delete या free() केवल Heap पर बनाए गए ब्लॉक के शुरुआती पते पर काम करता है — Stack वेरिएबल या गलत new[]/delete मेल पर नहीं।',
         },
         howToFix: {
-          en: 'Set pointers to nullptr after freeing, match new[] with delete[], and only free Heap pointers.',
-          hi: 'free करने के बाद पॉइंटर को nullptr करें, new[] के साथ delete[] इस्तेमाल करें, और सिर्फ Heap पॉइंटर ही free करें।',
+          en: 'Only call delete / delete[] / free() on Heap pointers returned by new, new[], malloc, or calloc, matching new[] with delete[].',
+          hi: 'केवल new, new[], malloc या calloc से मिले Heap पॉइंटर को ही free करें, और new[] के लिए delete[] उपयोग करें।',
         },
       };
     }

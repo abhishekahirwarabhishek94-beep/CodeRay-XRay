@@ -1,11 +1,13 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { BookOpen, ChevronUp } from 'lucide-react';
 import { getLanguageConfig } from './engine';
 import { ExplanationLanguage, LanguageId, VisualizerFrame } from './engine/types';
 import { loadSandboxPreferences, saveSandboxPreference } from './utils/settingsStorage';
 import { TopNav } from './components/TopNav';
 import { CodeEditorPane } from './components/CodeEditorPane';
-import { MemoryCanvasPane } from './components/MemoryCanvasPane';
+import { MemoryCanvasPane as RawMemoryCanvasPane } from './components/MemoryCanvasPane';
+
+const MemoryCanvasPane = React.memo(RawMemoryCanvasPane);
 
 const ObjectGraphCanvasPane = lazy(() =>
   import('./components/ObjectGraphCanvasPane').then((m) => ({
@@ -300,7 +302,7 @@ export function App() {
         >
           {/* Left Panel: Code Editor + Output + Diagnostics */}
           <div
-            className={`w-full min-h-0 h-[520px] lg:h-full ${
+            className={`w-full min-h-0 h-[380px] sm:h-[460px] lg:h-full ${
               showLearningPanel && learningDock === 'right'
                 ? 'lg:w-[32%]'
                 : 'lg:w-[40%]'
@@ -328,7 +330,7 @@ export function App() {
 
           {/* Center/Right Panel: Adaptive Visualizer */}
           <div
-            className={`w-full min-h-0 h-[520px] lg:h-full ${
+            className={`w-full min-h-0 h-[380px] sm:h-[460px] lg:h-full ${
               showLearningPanel && learningDock === 'right'
                 ? 'lg:w-[38%]'
                 : 'lg:w-[60%]'
@@ -339,7 +341,7 @@ export function App() {
 
           {/* Optional Right-Docked Learning Panel */}
           {showLearningPanel && learningDock === 'right' && (
-            <div className="w-full lg:w-[30%] h-[420px] lg:h-full min-h-0 lg:border-l border-[#1E293B]">
+            <div className="w-full lg:w-[30%] h-[400px] lg:h-full min-h-0 lg:border-l border-[#1E293B]">
               <Suspense
                 fallback={
                   <div className="h-full flex items-center justify-center bg-[#0F1624] font-mono text-xs text-slate-400">
@@ -361,6 +363,7 @@ export function App() {
                   onRunAll={handleRunAll}
                   explanationLang={explanationLang}
                   onChangeExplanationLang={handleChangeExplanationLang}
+                  aiAssistEnabled={aiAssistEnabled}
                   onClose={() => setShowLearningPanel(false)}
                 />
               </Suspense>
@@ -371,7 +374,7 @@ export function App() {
         {/* Bottom-Docked Learn & Understand Panel */}
         {showLearningPanel ? (
           learningDock === 'bottom' && (
-            <div className="h-[420px] lg:h-[42%] min-h-[240px] shrink-0 border-t border-[#1E293B]">
+            <div className="h-[400px] lg:h-[42%] min-h-[240px] shrink-0 border-t border-[#1E293B]">
               <Suspense
                 fallback={
                   <div className="h-full flex items-center justify-center bg-[#0F1624] font-mono text-xs text-slate-400">
@@ -393,6 +396,7 @@ export function App() {
                   onRunAll={handleRunAll}
                   explanationLang={explanationLang}
                   onChangeExplanationLang={handleChangeExplanationLang}
+                  aiAssistEnabled={aiAssistEnabled}
                   onClose={() => setShowLearningPanel(false)}
                 />
               </Suspense>
@@ -401,7 +405,9 @@ export function App() {
         ) : (
           <div className="shrink-0 border-t border-[#1E293B] bg-[#0D1320] px-4 py-1.5 flex items-center justify-between">
             <span className="text-[11px] font-mono text-slate-400">
-              Learn &amp; Understand Toolkit collapsed (Step {safeStepIndex + 1}/{frames.length} · Line {currentFrame.line})
+              {explanationLang === 'hi'
+                ? `लर्निंग पैनल बंद है (चरण ${safeStepIndex + 1}/${frames.length} · लाइन ${currentFrame.line})`
+                : `Learn & Understand Toolkit collapsed (Step ${safeStepIndex + 1}/${frames.length} · Line ${currentFrame.line})`}
             </span>
             <button
               type="button"
@@ -409,7 +415,9 @@ export function App() {
               className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/40"
             >
               <BookOpen className="w-3.5 h-3.5" />
-              <span>Expand Learn &amp; Understand</span>
+              <span>
+                {explanationLang === 'hi' ? 'लर्निंग पैनल खोलें' : 'Expand Learn & Understand'}
+              </span>
               <ChevronUp className="w-3.5 h-3.5" />
             </button>
           </div>

@@ -105,7 +105,7 @@ export const TopNav: React.FC<TopNavProps> = ({
         {/* Language Switcher Tabs */}
         <nav
           aria-label="Language Mode Selector"
-          className="flex items-center p-1 rounded-lg bg-[#0B0F19] border border-[#1E293B] gap-0.5"
+          className="flex items-center p-1 rounded-lg bg-[#0B0F19] border border-[#1E293B] gap-0.5 max-w-full overflow-x-auto"
         >
           {LANGUAGES.map((lang) => {
             const active = lang.id === language;
@@ -114,7 +114,7 @@ export const TopNav: React.FC<TopNavProps> = ({
                 key={lang.id}
                 type="button"
                 onClick={() => onSelectLanguage(lang.id)}
-                className={`px-2.5 py-1 rounded-md font-mono text-xs font-medium transition-all ${
+                className={`shrink-0 px-2.5 py-1 rounded-md font-mono text-xs font-medium transition-all ${
                   active
                     ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-400/50 shadow-[0_0_10px_rgba(56,189,248,0.18)]'
                     : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60 border border-transparent'
@@ -158,7 +158,7 @@ export const TopNav: React.FC<TopNavProps> = ({
               ? 'Live Browser Sandboxed DOM: real HTML/CSS rendered inside an isolated iframe'
               : 'Deterministic Subset Interpreter: 100% client-side simulated trace'
           }
-          className={`hidden xl:inline-flex items-center gap-1 px-2.5 py-1 rounded-lg font-mono text-[11px] border ${
+          className={`hidden md:inline-flex items-center gap-1 px-2.5 py-1 rounded-lg font-mono text-[11px] border ${
             langCfg.runtimeKind === 'live-sandboxed-dom'
               ? 'bg-amber-500/10 border-amber-500/35 text-amber-300'
               : 'bg-cyan-500/10 border-cyan-500/30 text-cyan-300'

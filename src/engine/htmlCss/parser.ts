@@ -80,7 +80,12 @@ export function parseHtmlDomTreeWithDiagnostics(source: string): HtmlParseResult
     const lineNum = lineAt(match.index);
 
     if (isClosing) {
-      if (tagName !== 'html' && tagName !== 'head' && tagName !== 'body') {
+      if (VOID_ELEMENTS.has(tagName)) {
+        warnings.push({
+          line: lineNum,
+          message: `Void element <${tagName}> does not take a closing tag </${tagName}>.`,
+        });
+      } else if (tagName !== 'html' && tagName !== 'head' && tagName !== 'body') {
         let matchedIdx = -1;
         for (let k = stack.length - 1; k >= 1; k--) {
           if (stack[k].node.tagName === tagName) {
@@ -136,6 +141,21 @@ export function parseHtmlDomTreeWithDiagnostics(source: string): HtmlParseResult
       const rest = cleaned.slice(tagRegex.lastIndex);
       const closeMatch = closeRe.exec(rest);
       if (closeMatch) {
+        if (tagName === 'style') {
+          const cssBody = rest.slice(0, closeMatch.index);
+          let braceBalance = 0;
+          for (let ci = 0; ci < cssBody.length; ci++) {
+            if (cssBody[ci] === '{') braceBalance++;
+            else if (cssBody[ci] === '}') braceBalance--;
+            if (braceBalance < 0) {
+              warnings.push({ line: lineNum, message: 'CSS syntax warning: unexpected "}" inside <style> block.' });
+              break;
+            }
+          }
+          if (braceBalance > 0) {
+            warnings.push({ line: lineNum, message: 'CSS syntax warning: unclosed "{" inside <style> block.' });
+          }
+        }
         tagRegex.lastIndex += closeMatch.index + closeMatch[0].length;
       } else {
         warnings.push({ line: lineNum, message: `Unclosed <${tagName}> block.` });

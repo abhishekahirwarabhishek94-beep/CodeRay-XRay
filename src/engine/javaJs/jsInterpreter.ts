@@ -506,11 +506,18 @@ type JsVal =
   | { kind: 'undefined' }
   | { kind: 'ref'; objectId: string };
 
+interface JsVarSlot {
+  id: string;
+  value: JsVal;
+  declKind?: 'let' | 'const' | 'var' | 'param' | 'fn';
+  justUpdated?: boolean;
+}
+
 interface JsEnv {
   id: string;
   name: string;
   parent: JsEnv | null;
-  vars: Map<string, { id: string; value: JsVal; justUpdated?: boolean }>;
+  vars: Map<string, JsVarSlot>;
   capturedByClosure: boolean;
 }
 
@@ -562,6 +569,7 @@ class JsTracer {
         globalEnv.vars.set(s.name, {
           id: `jsvar_${this.nextVarSeq++}`,
           value: { kind: 'ref', objectId: fnObjId },
+          declKind: 'fn',
         });
       }
     }
@@ -613,7 +621,7 @@ class JsTracer {
     for (const obj of this.heapObjects.values()) obj.justUpdated = false;
   }
 
-  private resolveBinding(name: string): { env: JsEnv; slot: { id: string; value: JsVal; justUpdated?: boolean } } | undefined {
+  private resolveBinding(name: string): { env: JsEnv; slot: JsVarSlot } | undefined {
     let e: JsEnv | null = this.curEnv();
     while (e) {
       const slot = e.vars.get(name);
@@ -738,6 +746,7 @@ class JsTracer {
         this.curEnv().vars.set(stmt.name, {
           id: `jsvar_${this.nextVarSeq++}`,
           value: { kind: 'ref', objectId: fnObjId },
+          declKind: 'fn',
           justUpdated: true,
         });
         return;
@@ -748,6 +757,7 @@ class JsTracer {
         this.curEnv().vars.set(stmt.name, {
           id: `jsvar_${this.nextVarSeq++}`,
           value: val,
+          declKind: stmt.declKind,
           justUpdated: true,
         });
         let detail = `${stmt.declKind} ${stmt.name} = ${this.formatVal(val)}`;
@@ -941,6 +951,9 @@ class JsTracer {
         if (expr.target.kind === 'ident') {
           const b = this.resolveBinding(expr.target.name);
           if (!b) throw new JsError(`ReferenceError: ${expr.target.name} is not defined`, expr.line);
+          if (b.slot.declKind === 'const') {
+            throw new JsError(`TypeError: Assignment to constant variable '${expr.target.name}'`, expr.line);
+          }
           const next = expr.op === '=' ? rhs : this.applyBin(expr.op.slice(0, -1), b.slot.value, rhs);
           b.slot.value = next;
           b.slot.justUpdated = true;
@@ -1048,6 +1061,7 @@ class JsTracer {
           newEnv.vars.set(params[i], {
             id: `jsvar_${this.nextVarSeq++}`,
             value: args[i] ?? { kind: 'undefined' },
+            declKind: 'param',
             justUpdated: true,
           });
         }
@@ -1166,11 +1180,17 @@ class JsTracer {
           });
         }
 
+        const scopeLabel = f.capturedByClosure
+          ? 'Lexical Scope (Captured by Closure)'
+          : f.parent === null
+            ? 'Global Scope'
+            : 'Call Stack';
+
         variables.push({
           id: v.id,
           name,
-          type: displayType,
-          address: isRef ? targetObj?.label ?? 'ref' : 'stack',
+          type: v.declKind ? `${v.declKind} · ${displayType}` : displayType,
+          address: isRef ? targetObj?.label ?? scopeLabel : scopeLabel,
           value: isRef ? 'ref →' : this.formatVal(v.value),
           rawValue: v.value.kind === 'null' || v.value.kind === 'undefined' ? null : v.value.kind === 'ref' ? v.value.objectId : v.value.value,
           initialized: true,

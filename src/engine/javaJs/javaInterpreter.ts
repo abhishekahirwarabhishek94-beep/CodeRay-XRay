@@ -1238,17 +1238,46 @@ class JavaTracer {
 
     const stackFrames: StackFrameSnapshot[] = this.stackFrames.map((f) => {
       const variables: StackVariable[] = [];
+      if (f.thisObjectId && this.heapObjects.has(f.thisObjectId)) {
+        const thisObj = this.heapObjects.get(f.thisObjectId)!;
+        const thisVarId = `jthis_${f.id}`;
+        arrows.push({
+          id: `jarr_${thisVarId}`,
+          fromVarId: thisVarId,
+          fromVarName: 'this',
+          fromAddress: 'this',
+          toAddress: thisObj.label,
+          toTargetId: thisObj.id,
+          kind: 'object',
+        });
+        variables.push({
+          id: thisVarId,
+          name: 'this',
+          type: thisObj.typeName,
+          address: `JVM Heap ${thisObj.label}`,
+          value: 'ref →',
+          rawValue: thisObj.id,
+          initialized: true,
+          isPointer: true,
+          isReference: false,
+          pointerTargetStatus: 'heap',
+          targetObjectId: thisObj.id,
+          frameId: f.id,
+          scopeDepth: 0,
+        });
+      }
       for (const [name, v] of f.vars.entries()) {
         const isRef = v.value.kind === 'ref';
         const isNull = v.value.kind === 'null';
         const targetId = v.value.kind === 'ref' ? v.value.objectId : null;
+        const targetObj = targetId ? this.heapObjects.get(targetId) : undefined;
         if (isRef && targetId) {
           arrows.push({
             id: `jarr_${v.id}`,
             fromVarId: v.id,
             fromVarName: name,
             fromAddress: name,
-            toAddress: this.heapObjects.get(targetId)?.label ?? targetId,
+            toAddress: targetObj?.label ?? targetId,
             toTargetId: targetId,
             kind: 'object',
           });
@@ -1265,11 +1294,17 @@ class JavaTracer {
           });
         }
 
+        const addrLabel = isRef
+          ? targetObj?.kind === 'string' && targetObj.pooled
+            ? `String Pool ${targetObj.label}`
+            : `JVM Heap ${targetObj?.label ?? 'ref'}`
+          : 'JVM stack';
+
         variables.push({
           id: v.id,
           name,
           type: v.type,
-          address: isRef ? this.heapObjects.get(targetId!)?.label ?? 'ref' : 'JVM stack',
+          address: addrLabel,
           value: isRef ? 'ref →' : isNull ? 'null' : String((v.value as { value: unknown }).value),
           rawValue: v.value.kind === 'null' ? null : v.value.kind === 'ref' ? v.value.objectId : v.value.value,
           initialized: true,

@@ -122,8 +122,13 @@ export const MemoryCanvasPane: React.FC<MemoryCanvasPaneProps> = ({ currentFrame
             nullptr
           </span>
         </div>
-        <span className="text-[10px] text-slate-500 hidden sm:inline">
-          Hover any pointer or block to highlight connections
+        <span className="text-[10px] text-slate-400 inline-flex items-center gap-2">
+          <span className="hidden lg:inline px-1.5 py-0.5 rounded bg-cyan-500/10 text-cyan-300 border border-cyan-500/30">
+            Simulated Tracer
+          </span>
+          <span className="hidden sm:inline text-slate-500">
+            Hover any pointer or block to highlight connections
+          </span>
         </span>
       </div>
 

@@ -41,6 +41,7 @@ export const DomBoxModelPane: React.FC<DomBoxModelPaneProps> = ({
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [collapsedIds, setCollapsedIds] = useState<Set<string>>(() => new Set());
   const [metrics, setMetrics] = useState<BoxModelMetrics>(DEFAULT_METRICS);
+  const [showAllWarnings, setShowAllWarnings] = useState(false);
 
   const srcDoc = useMemo(() => buildSandboxedHtmlSrcDoc(code), [code]);
   const activeInspectId = hoveredId ?? selectedId;
@@ -100,14 +101,36 @@ export const DomBoxModelPane: React.FC<DomBoxModelPaneProps> = ({
       </div>
 
       {diagnostics.length > 0 && (
-        <div className="shrink-0 border-b border-amber-500/35 bg-amber-950/30 px-4 py-1.5 flex items-center gap-2 text-[11px] text-amber-200">
-          <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-          <span className="font-mono font-semibold text-amber-300 shrink-0">
-            DOM Notice ({diagnostics.length}):
-          </span>
-          <span className="truncate">
-            Line {diagnostics[0].line}: {diagnostics[0].message}
-          </span>
+        <div className="shrink-0 border-b border-amber-500/35 bg-amber-950/30 px-4 py-1.5 text-[11px] text-amber-200 space-y-1">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+              <span className="font-mono font-semibold text-amber-300 shrink-0">
+                DOM Notice ({diagnostics.length}):
+              </span>
+              <span className="truncate">
+                Line {diagnostics[0].line}: {diagnostics[0].message}
+              </span>
+            </div>
+            {diagnostics.length > 1 && (
+              <button
+                type="button"
+                onClick={() => setShowAllWarnings((prev) => !prev)}
+                className="shrink-0 font-mono text-[10px] px-1.5 py-0.5 rounded border border-amber-500/40 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25"
+              >
+                {showAllWarnings ? 'Hide extra' : `+${diagnostics.length - 1} more`}
+              </button>
+            )}
+          </div>
+          {showAllWarnings && diagnostics.length > 1 && (
+            <ul className="pl-5 list-disc space-y-0.5 text-[11px] text-amber-100/90 max-h-24 overflow-y-auto">
+              {diagnostics.slice(1).map((diag) => (
+                <li key={diag.id}>
+                  <span className="font-mono text-amber-300">Line {diag.line}:</span> {diag.message}
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       )}
 

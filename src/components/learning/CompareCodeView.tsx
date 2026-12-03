@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { GitCompare, BookMarked, Search, AlertTriangle, RotateCcw } from 'lucide-react';
 import { ExplanationLanguage, LanguageId } from '../../engine/types';
 import { getLanguageConfig } from '../../engine';
@@ -35,9 +35,15 @@ export const CompareCodeView: React.FC<CompareCodeViewProps> = ({
   }, [language]);
 
   const langCfg = getLanguageConfig(language);
-  const comparison = compareCodeSnippets(codeA, codeB, language, langCfg.trace);
-  const detectedTerms = detectRelevantGlossaryTerms(editorCode, language);
-  const detectedSet = new Set(detectedTerms.map((t) => t.term));
+  const comparison = useMemo(
+    () => compareCodeSnippets(codeA, codeB, language, langCfg.trace),
+    [codeA, codeB, language, langCfg.trace]
+  );
+  const detectedTerms = useMemo(
+    () => detectRelevantGlossaryTerms(editorCode, language),
+    [editorCode, language]
+  );
+  const detectedSet = useMemo(() => new Set(detectedTerms.map((t) => t.term)), [detectedTerms]);
 
   const baseGlossary = onlyDetectedTerms ? detectedTerms : CODE_GLOSSARY;
   const filteredGlossary = baseGlossary

@@ -1,12 +1,13 @@
 import React, { useMemo } from 'react';
 import { GitCommitHorizontal } from 'lucide-react';
-import { FlowchartNode, LanguageId } from '../../engine/types';
+import { ExplanationLanguage, FlowchartNode, LanguageId } from '../../engine/types';
 import { buildFlowchart } from '../../engine/analysis/flowchartBuilder';
 
 interface FlowchartViewProps {
   code: string;
   language: LanguageId;
   activeLine: number;
+  explanationLang?: ExplanationLanguage;
   onJumpToLine?: (line: number) => void;
 }
 
@@ -14,8 +15,10 @@ export const FlowchartView: React.FC<FlowchartViewProps> = ({
   code,
   language,
   activeLine,
+  explanationLang = 'en',
   onJumpToLine,
 }) => {
+  const isHi = explanationLang === 'hi';
   const graph = useMemo(() => buildFlowchart(code, language), [code, language]);
   const svgHeight = Math.max(260, graph.nodes.length * 76 + 40);
   const nodeMap = useMemo(
@@ -31,7 +34,9 @@ export const FlowchartView: React.FC<FlowchartViewProps> = ({
       <div className="shrink-0 px-3 py-2 border-b border-[#1E293B] bg-[#0D1320] flex flex-wrap items-center justify-between gap-2">
         <span className="inline-flex items-center gap-1.5 font-mono text-xs font-semibold text-cyan-300">
           <GitCommitHorizontal className="w-4 h-4" />
-          Flowchart Generator (Synced: Line {activeLine})
+          {isHi
+            ? `फ़्लोचार्ट जनरेटर (सिंक्ड: लाइन ${activeLine})`
+            : `Flowchart Generator (Synced: Line ${activeLine})`}
           {activeNode && (
             <span className="ml-1 px-1.5 py-0.5 rounded bg-cyan-500/15 text-cyan-200 text-[10px] border border-cyan-400/30">
               {activeNode.kind.toUpperCase()}
@@ -39,11 +44,11 @@ export const FlowchartView: React.FC<FlowchartViewProps> = ({
           )}
         </span>
         <div className="flex flex-wrap items-center gap-3 font-mono text-[10px] text-slate-400">
-          <span className="text-emerald-300">● Start/End</span>
-          <span className="text-amber-300">◆ Decision</span>
-          <span className="text-orange-300">⬡ Loop</span>
-          <span className="text-cyan-300">▭ Process</span>
-          <span className="text-purple-300">▱ Input/Output</span>
+          <span className="text-emerald-300">{isHi ? '● शुरुआत/अंत' : '● Start/End'}</span>
+          <span className="text-amber-300">{isHi ? '◆ निर्णय' : '◆ Decision'}</span>
+          <span className="text-orange-300">{isHi ? '⬡ लूप' : '⬡ Loop'}</span>
+          <span className="text-cyan-300">{isHi ? '▭ प्रक्रिया' : '▭ Process'}</span>
+          <span className="text-purple-300">{isHi ? '▱ इनपुट/आउटपुट' : '▱ Input/Output'}</span>
         </div>
       </div>
 
@@ -98,7 +103,7 @@ export const FlowchartView: React.FC<FlowchartViewProps> = ({
                     fontSize="10"
                     fontFamily="JetBrains Mono, monospace"
                   >
-                    Repeat
+                    {isHi ? 'दोहराएं' : 'Repeat'}
                   </text>
                 </g>
               );

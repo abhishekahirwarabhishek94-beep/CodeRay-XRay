@@ -89,8 +89,13 @@ export const ObjectGraphCanvasPane: React.FC<ObjectGraphCanvasPaneProps> = ({
             null
           </span>
         </div>
-        <span className="text-[10px] text-slate-500 hidden sm:inline">
-          Shared arrows indicate aliased heap references
+        <span className="text-[10px] text-slate-400 inline-flex items-center gap-2">
+          <span className="hidden lg:inline px-1.5 py-0.5 rounded bg-cyan-500/10 text-cyan-300 border border-cyan-500/30">
+            Simulated Tracer
+          </span>
+          <span className="hidden sm:inline text-slate-500">
+            Shared arrows indicate aliased heap references
+          </span>
         </span>
       </div>
 

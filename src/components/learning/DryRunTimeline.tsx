@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import {
   History,
   Eye,
@@ -33,7 +33,7 @@ export const DryRunTimeline: React.FC<DryRunTimelineProps> = ({
   onReset,
   explanationLang,
 }) => {
-  const watched = buildVariableWatch(frames, stepIndex);
+  const watched = useMemo(() => buildVariableWatch(frames, stepIndex), [frames, stepIndex]);
   const currentFrame = frames[stepIndex];
   const isHi = explanationLang === 'hi';
   const atStart = stepIndex <= 0;

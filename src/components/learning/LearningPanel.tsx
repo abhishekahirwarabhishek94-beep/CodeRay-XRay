@@ -57,16 +57,17 @@ interface LearningPanelProps {
   onRunAll: () => void;
   explanationLang: ExplanationLanguage;
   onChangeExplanationLang: (lang: ExplanationLanguage) => void;
+  aiAssistEnabled?: boolean;
   onClose: () => void;
 }
 
-const TABS: { id: LearningTabId; label: string; icon: React.ReactNode }[] = [
-  { id: 'dry-run', label: 'Dry Run & Watch', icon: <History className="w-3.5 h-3.5" /> },
-  { id: 'explain', label: 'Explain', icon: <BookOpen className="w-3.5 h-3.5" /> },
-  { id: 'flowchart', label: 'Flowchart', icon: <GitCommitHorizontal className="w-3.5 h-3.5" /> },
-  { id: 'insights', label: 'Summary & Big-O', icon: <Gauge className="w-3.5 h-3.5" /> },
-  { id: 'practice', label: 'Quiz & Predict', icon: <Trophy className="w-3.5 h-3.5" /> },
-  { id: 'compare', label: 'Compare & Glossary', icon: <GitCompare className="w-3.5 h-3.5" /> },
+const TABS: { id: LearningTabId; label: { en: string; hi: string }; icon: React.ReactNode }[] = [
+  { id: 'dry-run', label: { en: 'Dry Run & Watch', hi: 'ड्राई रन और वॉच' }, icon: <History className="w-3.5 h-3.5" /> },
+  { id: 'explain', label: { en: 'Explain', hi: 'समझें' }, icon: <BookOpen className="w-3.5 h-3.5" /> },
+  { id: 'flowchart', label: { en: 'Flowchart', hi: 'फ़्लोचार्ट' }, icon: <GitCommitHorizontal className="w-3.5 h-3.5" /> },
+  { id: 'insights', label: { en: 'Summary & Big-O', hi: 'सारांश और Big-O' }, icon: <Gauge className="w-3.5 h-3.5" /> },
+  { id: 'practice', label: { en: 'Quiz & Predict', hi: 'क्विज़ और आउटपुट' }, icon: <Trophy className="w-3.5 h-3.5" /> },
+  { id: 'compare', label: { en: 'Compare & Glossary', hi: 'तुलना और शब्दकोश' }, icon: <GitCompare className="w-3.5 h-3.5" /> },
 ];
 
 export const LearningPanel: React.FC<LearningPanelProps> = ({
@@ -83,9 +84,11 @@ export const LearningPanel: React.FC<LearningPanelProps> = ({
   onRunAll,
   explanationLang,
   onChangeExplanationLang,
+  aiAssistEnabled = false,
   onClose,
 }) => {
   const [activeTab, setActiveTab] = useState<LearningTabId>('dry-run');
+  const isHi = explanationLang === 'hi';
 
   return (
     <section
@@ -101,7 +104,7 @@ export const LearningPanel: React.FC<LearningPanelProps> = ({
         >
           <span className="font-mono text-xs font-bold text-emerald-300 mr-1.5 flex items-center gap-1.5">
             <BookOpen className="w-4 h-4" />
-            Learn &amp; Understand
+            {isHi ? 'सीखें और समझें' : 'Learn & Understand'}
           </span>
 
           {TABS.map((tab) => {
@@ -120,7 +123,7 @@ export const LearningPanel: React.FC<LearningPanelProps> = ({
                 }`}
               >
                 {tab.icon}
-                <span>{tab.label}</span>
+                <span>{tab.label[explanationLang]}</span>
               </button>
             );
           })}
@@ -128,11 +131,32 @@ export const LearningPanel: React.FC<LearningPanelProps> = ({
 
         <div className="flex items-center gap-2">
           <span
+            title={
+              aiAssistEnabled
+                ? 'Optional AI Assistance enabled in Offline Rule-Based Coach mode (zero API keys)'
+                : 'Optional AI Assistance disabled by default — 100% deterministic local mode'
+            }
+            className={`hidden xl:inline-flex items-center px-2 py-0.5 rounded font-mono text-[10px] border ${
+              aiAssistEnabled
+                ? 'bg-sky-500/15 text-sky-300 border-sky-500/35'
+                : 'bg-slate-800/80 text-slate-400 border-slate-700'
+            }`}
+          >
+            {isHi
+              ? aiAssistEnabled
+                ? 'AI: ऑफ़लाइन कोच'
+                : 'AI: बंद'
+              : aiAssistEnabled
+                ? 'AI: Offline Coach'
+                : 'AI: Off'}
+          </span>
+
+          <span
             title="Deterministic client-side AST and execution-trace analysis (zero API keys)"
             className="hidden md:inline-flex items-center gap-1 px-2 py-0.5 rounded font-mono text-[10px] bg-emerald-500/10 text-emerald-300 border border-emerald-500/30"
           >
             <ShieldCheck className="w-3 h-3" />
-            Static Analysis
+            {isHi ? 'स्टैटिक विश्लेषण' : 'Static Analysis'}
           </span>
 
           <button
@@ -153,7 +177,7 @@ export const LearningPanel: React.FC<LearningPanelProps> = ({
             className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] text-slate-400 hover:text-slate-200 hover:bg-slate-800 border border-[#1E293B]"
           >
             <ChevronDown className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Collapse</span>
+            <span className="hidden sm:inline">{isHi ? 'छोटा करें' : 'Collapse'}</span>
           </button>
         </div>
       </div>
@@ -194,6 +218,7 @@ export const LearningPanel: React.FC<LearningPanelProps> = ({
               code={code}
               language={language}
               activeLine={currentFrame.line}
+              explanationLang={explanationLang}
               onJumpToLine={onJumpToLine}
             />
           )}
@@ -204,6 +229,7 @@ export const LearningPanel: React.FC<LearningPanelProps> = ({
               frames={frames}
               currentFrame={currentFrame}
               explanationLang={explanationLang}
+              aiAssistEnabled={aiAssistEnabled}
             />
           )}
           {activeTab === 'practice' && (

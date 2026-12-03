@@ -14,6 +14,7 @@ interface InsightsAndErrorsViewProps {
   frames: VisualizerFrame[];
   currentFrame: VisualizerFrame;
   explanationLang: ExplanationLanguage;
+  aiAssistEnabled?: boolean;
 }
 
 type InsightsSubTab = 'all' | 'summary' | 'errors' | 'complexity' | 'tips';
@@ -24,6 +25,7 @@ export const InsightsAndErrorsView: React.FC<InsightsAndErrorsViewProps> = ({
   frames,
   currentFrame,
   explanationLang,
+  aiAssistEnabled = false,
 }) => {
   const [subTab, setSubTab] = useState<InsightsSubTab>('all');
   const hasParseError = currentFrame.diagnostics.some((d) => d.code === 'SYNTAX_ERROR');
@@ -317,7 +319,13 @@ export const InsightsAndErrorsView: React.FC<InsightsAndErrorsViewProps> = ({
                                   : 'bg-sky-500/15 text-sky-300 border border-sky-500/30'
                               }`}
                             >
-                              {isDefinite ? 'Definite Problem' : 'Optional Tip'}
+                              {isDefinite
+                                ? isHi
+                                  ? 'निश्चित समस्या'
+                                  : 'Definite Problem'
+                                : isHi
+                                  ? 'वैकल्पिक सुझाव'
+                                  : 'Optional Tip'}
                             </span>
                             <span className="text-[10px] uppercase px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">
                               {tip.category}
@@ -328,6 +336,36 @@ export const InsightsAndErrorsView: React.FC<InsightsAndErrorsViewProps> = ({
                       </div>
                     );
                   })}
+                </div>
+
+                {/* Offline AI Coaching Status / Summary */}
+                <div className="mt-2 rounded-lg border border-[#1E293B] bg-[#0F1624] p-2.5 text-xs space-y-1">
+                  <div className="flex items-center justify-between gap-2 font-mono text-[10px]">
+                    <span className="font-semibold text-sky-300">
+                      {aiAssistEnabled
+                        ? isHi
+                          ? 'ऑफ़लाइन रूल-आधारित कोच सक्रिय (कोई API कुंजी नहीं)'
+                          : 'Offline Rule-Based Coach Active (Zero API Keys / No Network Calls)'
+                        : isHi
+                          ? 'वैकल्पिक AI सहायता बंद है (सेटिंग्स से बदलें)'
+                          : 'Optional AI Assistance: Disabled by default (100% deterministic local mode)'}
+                    </span>
+                  </div>
+                  {aiAssistEnabled && (
+                    <p className="text-slate-300 leading-relaxed">
+                      {isHi
+                        ? `त्वरित सारांश: ${summary.purpose.hi} अनुमानित जटिलता ${complexity.timeComplexity} (${complexity.confidence}) है। ${
+                            errorExplanations.length > 0
+                              ? `पहले लाइन ${errorExplanations[0].line} की समस्या सुधारें: ${errorExplanations[0].howToFix.hi}`
+                              : 'सभी मुख्य चरण सही चल रहे हैं — अलग-अलग इनपुट के साथ ड्राई रन आज़माएँ।'
+                          }`
+                        : `Takeaway: ${summary.purpose.en} Estimated time complexity is ${complexity.timeComplexity} (${complexity.confidence}). ${
+                            errorExplanations.length > 0
+                              ? `Focus first on Line ${errorExplanations[0].line}: ${errorExplanations[0].howToFix.en}`
+                              : 'Execution completed cleanly — test edge cases with Step / Variable Watch.'
+                          }`}
+                    </p>
+                  )}
                 </div>
               </div>
             )}

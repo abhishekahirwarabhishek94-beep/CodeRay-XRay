@@ -154,34 +154,44 @@ export const PointerArrowsOverlay: React.FC<PointerArrowsOverlayProps> = ({
   }, [arrows, containerRef]);
 
   useLayoutEffect(() => {
+    let rafHandle: number | null = null;
+    const scheduleRecompute = () => {
+      if (rafHandle !== null) cancelAnimationFrame(rafHandle);
+      rafHandle = requestAnimationFrame(() => {
+        rafHandle = null;
+        recompute();
+      });
+    };
+
     recompute();
-    const rafId = requestAnimationFrame(recompute);
+    scheduleRecompute();
 
     const container = containerRef.current;
     const scrollEl = scrollContainerRef.current;
-    const resizeObserver = new ResizeObserver(() => {
-      recompute();
-    });
+    const resizeObserver = new ResizeObserver(scheduleRecompute);
+    const mutationObserver = new MutationObserver(scheduleRecompute);
 
     if (container) {
       resizeObserver.observe(container);
       Array.from(container.children).forEach((child) => {
         resizeObserver.observe(child);
       });
+      mutationObserver.observe(container, { childList: true, subtree: true });
     }
     if (scrollEl) {
       resizeObserver.observe(scrollEl);
-      scrollEl.addEventListener('scroll', recompute, { passive: true });
+      scrollEl.addEventListener('scroll', scheduleRecompute, { passive: true });
     }
-    window.addEventListener('resize', recompute);
+    window.addEventListener('resize', scheduleRecompute);
 
     return () => {
-      cancelAnimationFrame(rafId);
+      if (rafHandle !== null) cancelAnimationFrame(rafHandle);
       resizeObserver.disconnect();
+      mutationObserver.disconnect();
       if (scrollEl) {
-        scrollEl.removeEventListener('scroll', recompute);
+        scrollEl.removeEventListener('scroll', scheduleRecompute);
       }
-      window.removeEventListener('resize', recompute);
+      window.removeEventListener('resize', scheduleRecompute);
     };
   }, [recompute, containerRef, scrollContainerRef]);
 

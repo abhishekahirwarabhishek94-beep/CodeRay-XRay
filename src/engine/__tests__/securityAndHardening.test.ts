@@ -164,9 +164,85 @@ public class Main {
 
     const htmlFrame = traceHtmlCssVisualizer(brokenHtml).frames[0];
     expect(htmlFrame.diagnostics.length).toBeGreaterThanOrEqual(2);
+
+    const cssAndVoidBroken = `
+<style>.card { color: red;</style>
+<img src="logo.png"></img>
+`;
+    const parsed2 = parseHtmlDomTreeWithDiagnostics(cssAndVoidBroken);
+    expect(parsed2.warnings.some((w) => w.message.includes('CSS syntax warning'))).toBe(true);
+    expect(parsed2.warnings.some((w) => w.message.includes('Void element <img>'))).toBe(true);
   });
 
-  it('handles C/C++ syntax errors, runtime pointer segfaults, recursion, and uninitialized-read bilingual diagnostics', () => {
+  it('tracks Python nested transitive reference counts, clear(), and local vs global scalar frames', () => {
+    const pyCode = `
+g = 100
+def add_one(v):
+    local_sum = v + 1
+    return local_sum
+res = add_one(g)
+inner = [1, 2]
+outer = [inner]
+inner = None
+outer.clear()
+`;
+    const pyRes = tracePythonVisualizer(pyCode);
+    expect(pyRes.parseError).toBeUndefined();
+    const callFrame = pyRes.frames.find((f) => f.stackFrames.length === 2 && f.stackFrames[1].variables.some((v) => v.name === 'local_sum'));
+    expect(callFrame).toBeDefined();
+    expect(callFrame!.stackFrames[0].variables.find((v) => v.name === 'g')?.address).toBe('global frame');
+    expect(callFrame!.stackFrames[1].variables.find((v) => v.name === 'local_sum')?.address).toBe('local frame');
+
+    // When inner = None ran while outer still held inner, inner MUST still stay alive in heapObjects
+    const afterUnbindInner = pyRes.frames.find((f) => f.statementText.includes('inner = None'));
+    expect(afterUnbindInner?.heapObjects?.some((o) => o.kind === 'list' && o.entries.length === 2)).toBe(true);
+
+    const afterClear = pyRes.frames[pyRes.frames.length - 1];
+    expect(afterClear.heapObjects?.find((o) => o.kind === 'list')?.entries).toHaveLength(0);
+  });
+
+  it('enforces JS const bindings, captures lexical metadata, and exposes Java this + String Pool addresses', () => {
+    const constReassign = traceJsVisualizer(`
+const limit = 5;
+limit = 6;
+`);
+    const lastConstErr = constReassign.frames[constReassign.frames.length - 1];
+    expect(lastConstErr.halted).toBe(true);
+    expect(lastConstErr.diagnostics[0].message).toContain("Assignment to constant variable 'limit'");
+
+    const constArr = traceJsVisualizer(`
+const items = [1];
+items.push(2);
+`);
+    expect(constArr.frames[constArr.frames.length - 1].halted).toBe(false);
+    expect(constArr.frames[constArr.frames.length - 1].heapObjects?.[0].entries).toHaveLength(2);
+
+    const javaThisRes = traceJavaVisualizer(`
+class Node {
+  int val;
+  Node(int v) { this.val = v; }
+  void update(int v) { this.val = v; }
+}
+public class Main {
+  public static void main(String[] args) {
+    String p = "pool";
+    String h = new String("pool");
+    Node n = new Node(1);
+    n.update(9);
+  }
+}
+`);
+    const ctorOrMethodFrame = javaThisRes.frames.find((f) =>
+      f.stackFrames.some((sf) => sf.variables.some((v) => v.name === 'this'))
+    );
+    expect(ctorOrMethodFrame).toBeDefined();
+    const lastJ = javaThisRes.frames[javaThisRes.frames.length - 1];
+    const mainVars = lastJ.stackFrames[0].variables;
+    expect(mainVars.find((v) => v.name === 'p')?.address).toContain('String Pool');
+    expect(mainVars.find((v) => v.name === 'h')?.address).toContain('JVM Heap');
+  });
+
+  it('handles C/C++ syntax errors, runtime pointer segfaults, double free vs invalid delete, recursion, and uninitialized-read bilingual diagnostics', () => {
     const cpp = getLanguageConfig('cpp');
     const syntaxErr = cpp.trace(`int main() {\n  int x = 5\n  return 0;\n}`);
     expect(syntaxErr.parseError).toBeDefined();
@@ -176,6 +252,20 @@ public class Main {
     const lastSeg = segfault.frames[segfault.frames.length - 1];
     expect(lastSeg.halted).toBe(true);
     expect(lastSeg.diagnostics.some((d) => d.code === 'SEGFAULT_UAF')).toBe(true);
+
+    const doubleFree = cpp.trace(`int main() {\n  int* p = new int(7);\n  delete p;\n  delete p;\n  return 0;\n}`);
+    const lastDf = doubleFree.frames[doubleFree.frames.length - 1];
+    expect(lastDf.halted).toBe(true);
+    expect(lastDf.diagnostics.some((d) => d.code === 'DOUBLE_FREE')).toBe(true);
+    const dfExplained = explainDiagnostics(lastDf.diagnostics, doubleFree.frames[0].statementText, 'cpp');
+    expect(dfExplained.some((e) => e.howToFix.hi.includes('nullptr'))).toBe(true);
+
+    const invalidDel = cpp.trace(`int main() {\n  int x = 3;\n  int* p = &x;\n  delete p;\n  return 0;\n}`);
+    const lastId = invalidDel.frames[invalidDel.frames.length - 1];
+    expect(lastId.halted).toBe(true);
+    expect(lastId.diagnostics.some((d) => d.code === 'INVALID_DELETE')).toBe(true);
+    const idExplained = explainDiagnostics(lastId.diagnostics, '', 'cpp');
+    expect(idExplained.some((e) => e.whatWentWrong.hi.includes('Stack'))).toBe(true);
 
     const rec = cpp.trace(`int sum(int n) {\n  if (n <= 0) return 0;\n  return n + sum(n - 1);\n}\nint main() {\n  int r = sum(3);\n  return 0;\n}`);
     expect(rec.parseError).toBeUndefined();

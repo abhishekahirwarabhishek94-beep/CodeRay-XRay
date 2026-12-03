@@ -986,9 +986,18 @@ class PythonTracer {
         this.clearUpdateFlags();
         const res = this.evalExpr(stmt.expr);
         const txt = (this.sourceLines[stmt.line - 1] ?? '').trim();
+        let exp = `Executed ${txt} -> ${this.formatPyVal(res)}.`;
+        if (txt.startsWith('print(')) {
+          exp = 'Printed output to stdout.';
+        } else if (stmt.expr.kind === 'call' && stmt.expr.callee.kind === 'attr') {
+          const m = stmt.expr.callee.name;
+          if (m === 'append' || m === 'pop' || m === 'clear') {
+            exp = `Mutated object in-place via .${m}() (affects all aliases sharing this heap object).`;
+          }
+        }
         this.recordSnapshot(
           stmt.line,
-          txt.startsWith('print(') ? `Printed output to stdout.` : `Executed ${txt} -> ${this.formatPyVal(res)}.`,
+          exp,
           [],
           false,
           undefined,
@@ -1115,6 +1124,11 @@ class PythonTracer {
               if (method === 'copy') {
                 return { kind: 'ref', objectId: this.allocList([...obj.listItems!]) };
               }
+              if (method === 'clear') {
+                obj.listItems!.length = 0;
+                obj.justUpdated = true;
+                return { kind: 'none' };
+              }
             }
             if (obj?.kind === 'dict') {
               if (method === 'get') {
@@ -1124,6 +1138,11 @@ class PythonTracer {
               }
               if (method === 'copy') {
                 return { kind: 'ref', objectId: this.allocDict(obj.dictEntries!.map((e) => ({ ...e }))) };
+              }
+              if (method === 'clear') {
+                obj.dictEntries!.length = 0;
+                obj.justUpdated = true;
+                return { kind: 'none' };
               }
               if (method === 'keys') {
                 return {
@@ -1311,15 +1330,28 @@ class PythonTracer {
         }
       }
     }
-    for (const obj of this.heapObjects.values()) {
-      const refs = obj.kind === 'list' || obj.kind === 'tuple' ? obj.listItems ?? [] : (obj.dictEntries ?? []).map((e) => e.value);
-      for (const item of refs) {
-        if (item.kind === 'ref' && (refCounts.get(obj.id) ?? 0) > 0) {
-          refCounts.set(item.objectId, (refCounts.get(item.objectId) ?? 0) + 1);
+    // Propagate nested container references transitively until fixed point
+    const visitedParents = new Set<string>();
+    let propagated = true;
+    while (propagated) {
+      propagated = false;
+      for (const obj of this.heapObjects.values()) {
+        if (visitedParents.has(obj.id) || (refCounts.get(obj.id) ?? 0) === 0) continue;
+        visitedParents.add(obj.id);
+        propagated = true;
+        const refs =
+          obj.kind === 'list' || obj.kind === 'tuple'
+            ? obj.listItems ?? []
+            : (obj.dictEntries ?? []).map((e) => e.value);
+        for (const item of refs) {
+          if (item.kind === 'ref') {
+            refCounts.set(item.objectId, (refCounts.get(item.objectId) ?? 0) + 1);
+          }
         }
       }
     }
 
+    const globalFrame = this.stackFrames[0];
     const stackFrames: StackFrameSnapshot[] = this.stackFrames.map((f) => {
       const variables: StackVariable[] = [];
       for (const [name, v] of f.vars.entries()) {
@@ -1340,7 +1372,11 @@ class PythonTracer {
           id: v.id,
           name,
           type: isRef ? this.heapObjects.get(targetId!)?.kind ?? 'object' : v.value.kind,
-          address: isRef ? this.heapObjects.get(targetId!)?.label ?? 'ref' : 'stack',
+          address: isRef
+            ? this.heapObjects.get(targetId!)?.label ?? 'ref'
+            : f === globalFrame
+              ? 'global frame'
+              : 'local frame',
           value: isRef ? 'ref →' : this.formatPyVal(v.value),
           rawValue: v.value.kind === 'none' ? null : v.value.kind === 'ref' ? v.value.objectId : v.value.value,
           initialized: true,

@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   Play,
   Pause,
@@ -70,18 +70,21 @@ export const CodeEditorPane: React.FC<CodeEditorPaneProps> = ({
 
   const langCfg = getLanguageConfig(language);
   const isDomMode = language === 'htmlcss';
-  const lines = code.split(/\r?\n/);
+  const lines = useMemo(() => code.split(/\r?\n/), [code]);
   const activeLine = isDomMode ? -1 : currentFrame.line;
   const atStart = stepIndex <= 0;
   const atEnd = stepIndex >= totalFrames - 1;
 
-  const lineDiagMap = new Map<number, Diagnostic>();
-  for (const d of currentFrame.diagnostics) {
-    const prev = lineDiagMap.get(d.line);
-    if (!prev || d.severity === 'fatal' || d.severity === 'error') {
-      lineDiagMap.set(d.line, d);
+  const lineDiagMap = useMemo(() => {
+    const map = new Map<number, Diagnostic>();
+    for (const d of currentFrame.diagnostics) {
+      const prev = map.get(d.line);
+      if (!prev || d.severity === 'fatal' || d.severity === 'error') {
+        map.set(d.line, d);
+      }
     }
-  }
+    return map;
+  }, [currentFrame.diagnostics]);
 
   const handleScroll = () => {
     if (!textareaRef.current) return;
