@@ -46,26 +46,36 @@ describe('CodeRay X-Ray Educational Analysis & Engine Additions', () => {
 
     const analogies = getBeginnerAnalogies(code, 'cpp');
     expect(analogies.some((a) => a.id === 'ptr-house')).toBe(true);
+    for (const analogy of analogies) {
+      expect(analogy.exampleInCode && analogy.exampleInCode.length > 0).toBe(true);
+    }
+
+    const unsupportedPy = explainCodeLines(`squares = [x * x for x in range(5)]`, 'python');
+    expect(unsupportedPy[0].isUnsupported).toBe(true);
+    expect(unsupportedPy[0].category).toBe('unsupported');
+    expect(unsupportedPy[0].what.hi.length).toBeGreaterThan(0);
   });
 
-  it('generates structured flowcharts with loop-back edges and decision nodes', () => {
+  it('generates structured flowcharts with loop, decision, output, start, and end nodes', () => {
     const code = `
 for i in range(3):
     if i == 1:
         print(i)
+    else:
+        print(0)
 `;
     const graph = buildFlowchart(code, 'python');
     expect(graph.nodes.some((n) => n.kind === 'start')).toBe(true);
+    expect(graph.nodes.some((n) => n.kind === 'loop')).toBe(true);
     expect(graph.nodes.some((n) => n.kind === 'decision')).toBe(true);
     expect(graph.nodes.some((n) => n.kind === 'output')).toBe(true);
     expect(graph.nodes.some((n) => n.kind === 'end')).toBe(true);
     expect(graph.edges.some((e) => e.isLoopBack)).toBe(true);
   });
 
-  it('computes Variable Watch diffs across Dry Run steps', () => {
+  it('computes Variable Watch diffs including C++ heap-target status across Dry Run steps', () => {
     const cfg = getLanguageConfig('cpp');
     const trace = cfg.trace(cfg.presets[0].code);
-    // Find step where *p = 25 updates x from 10 to 25
     const mutationIdx = trace.frames.findIndex((f) => f.statementText.includes('*p = 25'));
     expect(mutationIdx).toBeGreaterThan(0);
     const watch = buildVariableWatch(trace.frames, mutationIdx);
@@ -74,6 +84,13 @@ for i in range(3):
     expect(xWatch!.previousValue).toBe('10');
     expect(xWatch!.currentValue).toBe('25');
     expect(xWatch!.changed).toBe(true);
+
+    const heapTrace = cfg.trace(`int main() {\n  int* hp = new int(42);\n  *hp = 99;\n  return 0;\n}`);
+    const hpMutIdx = heapTrace.frames.findIndex((f) => f.statementText.includes('*hp = 99'));
+    expect(hpMutIdx).toBeGreaterThan(0);
+    const hpWatch = buildVariableWatch(heapTrace.frames, hpMutIdx);
+    const hpEntry = hpWatch.find((w) => w.name === 'hp');
+    expect(hpEntry?.memoryInfo).toContain('ALLOCATED: 99');
   });
 
   it('analyzes complexity, concepts, learning path, summary, and quality tips', () => {

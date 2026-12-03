@@ -5,6 +5,29 @@ export function explainCodeLines(source: string, language: LanguageId): LineExpl
   return lines.map((raw, idx) => explainSingleLine(raw, idx + 1, language));
 }
 
+function detectUnsupportedConstruct(trimmed: string, language: LanguageId): string | null {
+  if (language === 'htmlcss') return null;
+
+  if (/\b(switch|try|catch|finally|throw|async|await)\b/.test(trimmed)) {
+    const match = trimmed.match(/\b(switch|try|catch|finally|throw|async|await)\b/);
+    return match ? match[1] : 'unsupported keyword';
+  }
+  if (/^do\s*\{?$/.test(trimmed)) return 'do-while loop';
+  if (language === 'cpp' && /^#define\b/.test(trimmed)) return '#define macro';
+  if ((language === 'python' || language === 'javascript') && /^(import|from|export|class)\b/.test(trimmed)) {
+    const match = trimmed.match(/^(import|from|export|class)\b/);
+    return match ? match[1] : 'module/class';
+  }
+  if (language === 'python' && /\[[^\]]*\bfor\b[^\]]*\bin\b[^\]]*\]/.test(trimmed)) {
+    return 'list comprehension';
+  }
+  if (language === 'cpp' && /\b(std::vector|vector<|std::string|cin\s*>>)/.test(trimmed)) {
+    const match = trimmed.match(/\b(std::vector|vector|std::string|cin)\b/);
+    return match ? match[1] : 'STL/cin';
+  }
+  return null;
+}
+
 function explainSingleLine(raw: string, lineNum: number, language: LanguageId): LineExplanation {
   const trimmed = raw.trim();
 
@@ -30,6 +53,33 @@ function explainSingleLine(raw: string, lineNum: number, language: LanguageId): 
       why: { en: 'Documents intent for humans reading the code.', hi: 'इंसानों को कोड का उद्देश्य समझाने के लिए लिखा जाता है।' },
       how: { en: 'Skipped completely during execution.', hi: 'प्रोग्राम चलते समय इसे निष्पादित नहीं किया जाता।' },
       whatChanges: { en: 'No runtime change.', hi: 'रनटाइम में कोई बदलाव नहीं।' },
+    };
+  }
+
+  // Explicit unsupported construct detection (honesty requirement)
+  const unsupported = detectUnsupportedConstruct(trimmed, language);
+  if (unsupported) {
+    return {
+      line: lineNum,
+      code: raw,
+      category: 'unsupported',
+      isUnsupported: true,
+      what: {
+        en: `Unsupported construct detected: '${unsupported}'.`,
+        hi: `असमर्थित सिंटैक्स मिला: '${unsupported}'।`,
+      },
+      why: {
+        en: `The client-side ${language.toUpperCase()} subset tracer focuses on core variables, loops, functions, memory, and references.`,
+        hi: `यह क्लाइंट-साइड ${language.toUpperCase()} सबसेट ट्रेसर मुख्य रूप से वेरिएबल, लूप, फ़ंक्शन, मेमोरी और रेफरेंस को चलाता है।`,
+      },
+      how: {
+        en: 'This line is reported transparently instead of fabricating simulated execution results.',
+        hi: 'गलत या नकली परिणाम दिखाने के बजाय इस असमर्थित हिस्से को स्पष्ट रूप से बताया जा रहा है।',
+      },
+      whatChanges: {
+        en: 'Replace with supported subset constructs (e.g. if/else, for/while, arrays, functions) to trace step-by-step.',
+        hi: 'स्टेप-दर-स्टेप ट्रेस करने के लिए इसे समर्थित सिंटैक्स (जैसे if/else, for/while, फ़ंक्शन) में लिखें।',
+      },
     };
   }
 
@@ -246,6 +296,14 @@ export function getBeginnerAnalogies(source: string, language: LanguageId): Begi
       en: 'Think of a variable as a labeled cardboard box on a shelf. The name on the sticker is the variable name, and whatever you put inside is its value.',
       hi: 'वेरिएबल को एक नाम वाले डिब्बे की तरह समझें। डिब्बे पर लिखा स्टिकर उसका नाम है, और अंदर रखा सामान उसकी वैल्यू (मान) है।',
     },
+    exampleInCode:
+      language === 'python'
+        ? 'score = 100   # Box named "score" holds 100'
+        : language === 'javascript'
+          ? 'let score = 100; // Box named "score" holds 100'
+          : language === 'htmlcss'
+            ? '<div id="box">Hello</div>'
+            : 'int score = 100; // Box named "score" holds 100',
   });
 
   if (language === 'cpp' && /(\*|&|new\s+|malloc|delete|free)/.test(source)) {
@@ -257,6 +315,7 @@ export function getBeginnerAnalogies(source: string, language: LanguageId): Begi
         en: 'Instead of carrying an entire house around, you write its street address (0x7ffee408) on a note. Dereferencing (*p) is walking to that address to repaint the living room!',
         hi: 'पूरे घर को साथ ले जाने के बजाय आप उसका पता (0x7ffee408) एक पर्ची पर लिख लेते हैं। *p का मतलब है उस पते पर जाकर घर के अंदर का सामान बदलना!',
       },
+      exampleInCode: 'int* p = &x;  // Note holding address of x\n*p = 25;      // Visit address & change x to 25',
     });
     analogies.push({
       id: 'stack-heap',
@@ -266,10 +325,11 @@ export function getBeginnerAnalogies(source: string, language: LanguageId): Begi
         en: 'Stack memory works automatically like stacked cafeteria trays—last in, first out. Heap memory (new / malloc) is like renting a storage locker: it stays yours until you manually return the key (delete / free).',
         hi: 'Stack अपने आप काम करता है जैसे प्लेटों का ढेर। Heap (new / malloc) किराए के लॉकर जैसा है—जब तक आप खुद चाबी वापस न करें (delete / free), वह जगह खाली नहीं होती।',
       },
+      exampleInCode: 'int* hp = new int(42); // Rent locker\ndelete hp;             // Return locker key',
     });
   }
 
-  if ((language === 'python' || language === 'javascript' || language === 'java') && /(\[|\{|new\s+|String)/.test(source)) {
+  if ((language === 'python' || language === 'javascript' || language === 'java') && /(\[|\{|new\s+|String|\()/.test(source)) {
     analogies.push({
       id: 'ref-alias',
       concept: 'Object References & Aliasing',
@@ -278,6 +338,12 @@ export function getBeginnerAnalogies(source: string, language: LanguageId): Begi
         en: 'When you write b = a for a list or object, you do not buy a second TV—you just pair a second remote to the exact same TV on the Heap. Changing the channel with b changes what a sees too!',
         hi: 'जब आप किसी लिस्ट या ऑब्जेक्ट के लिए b = a लिखते हैं, तो नया टीवी नहीं बनता—बस उसी एक टीवी के दो रिमोट बन जाते हैं। b से बदलने पर a में भी बदलाव दिखता है!',
       },
+      exampleInCode:
+        language === 'python'
+          ? 'a = [1, 2]; b = a; b.append(3)  # Both see [1, 2, 3]'
+          : language === 'javascript'
+            ? 'const b = a; b.score = 99; // Mutates shared object'
+            : 'Box b2 = b1; b2.value = 42; // Shared Heap Box',
     });
   }
 
@@ -290,6 +356,12 @@ export function getBeginnerAnalogies(source: string, language: LanguageId): Begi
         en: 'A function is a blender: you pass ingredients in (parameters), it mixes them inside its own temporary workspace (Stack Frame), and pours out a result (return).',
         hi: 'फ़ंक्शन एक जूसर मशीन जैसा है: आप सामग्री (parameters) डालते हैं, वह अपने अलग वर्कस्पेस (Stack Frame) में काम करता है, और परिणाम (return) बाहर देता है।',
       },
+      exampleInCode:
+        language === 'python'
+          ? 'def double(n):\n    return n * 2'
+          : language === 'javascript'
+            ? 'function double(n) { return n * 2; }'
+            : 'int add(int a, int b) { return a + b; }',
     });
   }
 
@@ -302,6 +374,7 @@ export function getBeginnerAnalogies(source: string, language: LanguageId): Begi
         en: 'When an inner function leaves its parent function, JavaScript packs the parent variables it still needs into a backpack (Closure Scope on the Heap) so it never forgets them.',
         hi: 'जब अंदर का फ़ंक्शन बाहर आता है, तो JavaScript उसके ज़रूरी बाहरी वेरिएबल्स को एक बैकपैक (Heap पर Closure Scope) में पैक कर देता है ताकि वे याद रहें।',
       },
+      exampleInCode: 'function make() { let c = 0; return () => ++c; }',
     });
   }
 
@@ -314,6 +387,7 @@ export function getBeginnerAnalogies(source: string, language: LanguageId): Begi
         en: 'Content is the gift inside, Padding is the protective bubble wrap around it, Border is the cardboard box wall, and Margin is the empty shelf space separating it from neighboring boxes.',
         hi: 'Content अंदर का गिफ्ट है, Padding उसके चारों ओर बबल रैप है, Border डिब्बे की दीवार है, और Margin दूसरे डिब्बों से दूरी बनाए रखने की खाली जगह है।',
       },
+      exampleInCode: '.card { padding: 16px; border: 2px solid #38BDF8; margin: 12px; }',
     });
   }
 

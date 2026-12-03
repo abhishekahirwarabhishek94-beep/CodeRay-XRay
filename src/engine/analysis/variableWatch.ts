@@ -1,19 +1,44 @@
 import { VisualizerFrame, WatchedVariable } from '../types';
 
-function resolveDisplayWithTarget(frame: VisualizerFrame, varId: string, baseValue: string, targetObjectId?: string): { value: string; mem: string } {
+function resolveDisplayWithTarget(
+  frame: VisualizerFrame,
+  varId: string,
+  baseValue: string,
+  targetObjectId?: string
+): { value: string; mem: string } {
   const stackVar = frame.stackFrames.flatMap((f) => f.variables).find((v) => v.id === varId);
   if (!stackVar) return { value: baseValue, mem: 'stack' };
 
   if (frame.mode === 'raw-memory') {
     const status = stackVar.pointerTargetStatus;
     if (stackVar.isPointer) {
-      const mem =
-        status === 'null'
-          ? `${stackVar.address} -> nullptr`
-          : status === 'dangling'
-            ? `${stackVar.address} -> DANGLING (${baseValue})`
-            : `${stackVar.address} -> ${baseValue}`;
-      return { value: baseValue, mem };
+      if (status === 'null') {
+        return { value: baseValue, mem: `${stackVar.address} -> nullptr (0x0)` };
+      }
+      if (status === 'uninitialized') {
+        return { value: baseValue, mem: `${stackVar.address} (uninitialized)` };
+      }
+      const heapHit = frame.heapBlocks.find((b) => b.address === baseValue);
+      if (heapHit) {
+        const preview = heapHit.isArray ? `[${heapHit.values.join(', ')}]` : heapHit.values[0];
+        return {
+          value: baseValue,
+          mem: `${stackVar.address} -> ${baseValue} [${heapHit.status}: ${preview}]`,
+        };
+      }
+      const stackTarget = frame.stackFrames
+        .flatMap((f) => f.variables)
+        .find((sv) => sv.address === baseValue && !sv.isReference);
+      if (stackTarget) {
+        return {
+          value: baseValue,
+          mem: `${stackVar.address} -> ${stackTarget.name} (${baseValue})`,
+        };
+      }
+      if (status === 'dangling') {
+        return { value: baseValue, mem: `${stackVar.address} -> DANGLING (${baseValue})` };
+      }
+      return { value: baseValue, mem: `${stackVar.address} -> ${baseValue}` };
     }
     if (stackVar.isReference) {
       return { value: baseValue, mem: `alias @ ${stackVar.address}` };
@@ -41,12 +66,12 @@ export function buildVariableWatch(frames: VisualizerFrame[], stepIndex: number)
   if (!current) return [];
   const prev = stepIndex > 0 ? frames[stepIndex - 1] : undefined;
 
-  const prevMap = new Map<string, { value: string }>();
+  const prevMap = new Map<string, { value: string; mem: string }>();
   if (prev) {
     for (const sf of prev.stackFrames) {
       for (const v of sf.variables) {
         const resolved = resolveDisplayWithTarget(prev, v.id, v.value, v.targetObjectId);
-        prevMap.set(`${sf.name}::${v.name}`, { value: resolved.value });
+        prevMap.set(`${sf.name}::${v.name}`, resolved);
       }
     }
   }
@@ -58,7 +83,10 @@ export function buildVariableWatch(frames: VisualizerFrame[], stepIndex: number)
       const key = `${sf.name}::${v.name}`;
       const prevEntry = prevMap.get(key);
       const isNew = prev ? !prevEntry : true;
-      const changed = Boolean(v.justUpdated || (prevEntry && prevEntry.value !== resolved.value));
+      const changed = Boolean(
+        v.justUpdated ||
+          (prevEntry && (prevEntry.value !== resolved.value || prevEntry.mem !== resolved.mem))
+      );
 
       watched.push({
         id: v.id,

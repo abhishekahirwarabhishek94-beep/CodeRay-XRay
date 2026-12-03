@@ -1,13 +1,16 @@
 import React from 'react';
-import { Lightbulb, Compass, Cpu, CheckCircle2, ArrowRightCircle } from 'lucide-react';
-import { ExplanationLanguage, LanguageId } from '../../engine/types';
+import { Lightbulb, Compass, Cpu, CheckCircle2, ArrowRightCircle, AlertTriangle } from 'lucide-react';
+import { ExplanationLanguage, LanguageId, VisualizerFrame } from '../../engine/types';
 import { explainCodeLines, getBeginnerAnalogies } from '../../engine/analysis/lineExplainer';
 import { buildMiniLearningPath, detectConcepts } from '../../engine/analysis/codeInsights';
+import { buildVariableWatch } from '../../engine/analysis/variableWatch';
 
 interface LineAndConceptViewProps {
   code: string;
   language: LanguageId;
-  activeLine: number;
+  frames: VisualizerFrame[];
+  stepIndex: number;
+  currentFrame: VisualizerFrame;
   explanationLang: ExplanationLanguage;
   onJumpToLine?: (line: number) => void;
 }
@@ -15,14 +18,20 @@ interface LineAndConceptViewProps {
 export const LineAndConceptView: React.FC<LineAndConceptViewProps> = ({
   code,
   language,
-  activeLine,
+  frames,
+  stepIndex,
+  currentFrame,
   explanationLang,
   onJumpToLine,
 }) => {
+  const activeLine = currentFrame.line;
   const lineExplanations = explainCodeLines(code, language);
   const analogies = getBeginnerAnalogies(code, language);
   const concepts = detectConcepts(code, language);
   const learningPath = buildMiniLearningPath(concepts);
+  const watched = buildVariableWatch(frames, stepIndex);
+  const changedVars = watched.filter((w) => w.changed || w.isNew);
+  const unsupportedLines = lineExplanations.filter((l) => l.isUnsupported);
   const isHi = explanationLang === 'hi';
 
   const activeExp =
@@ -37,17 +46,40 @@ export const LineAndConceptView: React.FC<LineAndConceptViewProps> = ({
             {isHi ? 'लाइन-दर-लाइन व्याख्या (Hindi)' : 'Line-by-Line Explanation (English)'}
           </span>
           <span className="font-mono text-[10px] text-slate-400">
-            {isHi ? `सक्रिय लाइन: ${activeLine}` : `Active: Line ${activeLine}`}
+            {isHi ? `सक्रिय लाइन: ${activeLine}` : `Synced: Line ${activeLine} · Step ${stepIndex + 1}`}
           </span>
         </div>
 
         <div className="flex-1 overflow-auto p-2.5 space-y-2.5">
-          {/* Active Line Spotlight Card */}
+          {/* Unsupported Constructs Banner if any */}
+          {unsupportedLines.length > 0 && (
+            <div className="rounded-lg border border-amber-500/50 bg-amber-950/25 p-2.5 text-xs text-amber-200 flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+              <div>
+                <div className="font-mono font-bold text-amber-300">
+                  {isHi ? 'असमर्थित सिंटैक्स चेतावनी' : 'Unsupported Construct Notice'}
+                </div>
+                <p className="mt-0.5">
+                  {isHi
+                    ? `लाइन ${unsupportedLines.map((u) => u.line).join(', ')} पर ऐसा सिंटैक्स है जो इस क्लाइंट-साइड सबसेट ट्रेसर में समर्थित नहीं है।`
+                    : `Line(s) ${unsupportedLines.map((u) => u.line).join(', ')} use constructs outside this client-side subset tracer.`}
+                </p>
+              </div>
+            </div>
+          )}
+
+          {/* Active Line Spotlight Card (Synchronized with Dry Run) */}
           {activeExp && (
-            <div className="rounded-lg border border-cyan-400/50 bg-cyan-950/20 p-3 space-y-1.5">
+            <div
+              className={`rounded-lg border p-3 space-y-1.5 ${
+                activeExp.isUnsupported
+                  ? 'border-amber-500/60 bg-amber-950/20'
+                  : 'border-cyan-400/50 bg-cyan-950/20'
+              }`}
+            >
               <div className="flex items-center justify-between gap-2 font-mono text-xs">
                 <span className="px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-300 font-bold">
-                  Line {activeExp.line} Focus
+                  Line {activeExp.line} · Dry Run Step {stepIndex + 1}
                 </span>
                 <code className="text-slate-200 truncate">{activeExp.code.trim() || '(blank)'}</code>
               </div>
@@ -65,14 +97,33 @@ export const LineAndConceptView: React.FC<LineAndConceptViewProps> = ({
                   {activeExp.how[explanationLang]}
                 </p>
                 <p>
-                  <strong className="text-amber-300">{isHi ? 'क्या बदलता है:' : 'Changes:'}</strong>{' '}
+                  <strong className="text-amber-300">{isHi ? 'क्या बदलता है:' : 'After Execution:'}</strong>{' '}
                   {activeExp.whatChanges[explanationLang]}
                 </p>
+                {language !== 'htmlcss' && (
+                  <div className="mt-1.5 pt-1.5 border-t border-cyan-500/20 font-mono text-[11px] text-cyan-200">
+                    <div>
+                      <span className="text-slate-400">Trace:</span> {currentFrame.explanation}
+                    </div>
+                    {changedVars.length > 0 && (
+                      <div className="mt-0.5 text-emerald-300">
+                        Updated:{' '}
+                        {changedVars
+                          .map((v) =>
+                            v.previousValue !== null && v.previousValue !== v.currentValue
+                              ? `${v.name}: ${v.previousValue} → ${v.currentValue}`
+                              : `${v.name} = ${v.currentValue}`
+                          )
+                          .join(', ')}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
           )}
 
-          {/* All Lines Accordion-style List */}
+          {/* All Lines List */}
           <div className="space-y-1.5">
             {lineExplanations
               .filter((item) => item.code.trim().length > 0)
@@ -84,14 +135,23 @@ export const LineAndConceptView: React.FC<LineAndConceptViewProps> = ({
                     type="button"
                     onClick={() => onJumpToLine?.(item.line)}
                     className={`w-full text-left rounded-lg border p-2 transition-colors ${
-                      isAct
-                        ? 'border-cyan-400/60 bg-[#111C2D]'
-                        : 'border-[#1E293B] bg-[#0F1624]/60 hover:bg-slate-800/40'
+                      item.isUnsupported
+                        ? 'border-amber-500/40 bg-amber-950/15 hover:bg-amber-950/25'
+                        : isAct
+                          ? 'border-cyan-400/60 bg-[#111C2D]'
+                          : 'border-[#1E293B] bg-[#0F1624]/60 hover:bg-slate-800/40'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2 font-mono text-[11px]">
-                      <span className="text-cyan-300 font-bold">L{item.line}</span>
+                      <span className={item.isUnsupported ? 'text-amber-300 font-bold' : 'text-cyan-300 font-bold'}>
+                        L{item.line}
+                      </span>
                       <code className="flex-1 text-slate-200 truncate">{item.code.trim()}</code>
+                      {item.isUnsupported && (
+                        <span className="px-1.5 py-0 rounded bg-amber-500/20 text-amber-300 text-[9px] uppercase">
+                          Unsupported
+                        </span>
+                      )}
                     </div>
                     <p className="text-[11px] text-slate-300 mt-1">{item.what[explanationLang]}</p>
                   </button>
@@ -107,16 +167,21 @@ export const LineAndConceptView: React.FC<LineAndConceptViewProps> = ({
         <div className="rounded-xl border border-[#1E293B] bg-[#0B0F19] p-3 space-y-2">
           <div className="flex items-center gap-1.5 font-mono text-xs font-semibold text-amber-300">
             <Lightbulb className="w-4 h-4" />
-            <span>{isHi ? 'आसान भाषा और उदाहरण (Beginner Analogies)' : 'Explain Like a Beginner'}</span>
+            <span>{isHi ? 'आसान भाषा और उदाहरण (Explain Like a Beginner)' : 'Explain Like a Beginner'}</span>
           </div>
           <div className="space-y-2">
             {analogies.map((a) => (
               <div
                 key={a.id}
-                className="rounded-lg border border-amber-500/25 bg-amber-950/10 p-2.5 text-xs space-y-1"
+                className="rounded-lg border border-amber-500/25 bg-amber-950/10 p-2.5 text-xs space-y-1.5"
               >
                 <div className="font-semibold text-amber-200">{a.title[explanationLang]}</div>
                 <p className="text-slate-300 leading-relaxed">{a.analogy[explanationLang]}</p>
+                {a.exampleInCode && (
+                  <pre className="rounded border border-[#1E293B] bg-[#090D16] px-2.5 py-1.5 font-mono text-[11px] text-emerald-300 overflow-x-auto">
+                    {a.exampleInCode}
+                  </pre>
+                )}
               </div>
             ))}
           </div>

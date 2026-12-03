@@ -7,7 +7,7 @@ export function buildFlowchart(source: string, language: LanguageId): FlowchartG
 
   let seq = 1;
   let y = 24;
-  const centerX = 200;
+  const centerX = 215;
   const stepY = 76;
 
   const pushNode = (
@@ -41,6 +41,7 @@ export function buildFlowchart(source: string, language: LanguageId): FlowchartG
 
   const startNode = pushNode('start', language === 'htmlcss' ? 'Start: Parse HTML/CSS' : 'Start Program', 1);
   let prevId = startNode.id;
+  let pendingEdgeLabel: string | undefined;
 
   if (language === 'htmlcss') {
     const parseDom = pushNode('process', 'Build DOM Tree & Styles', 1);
@@ -69,11 +70,11 @@ export function buildFlowchart(source: string, language: LanguageId): FlowchartG
       continue;
     }
 
-    // Skip boilerplate class/main headers to keep flowchart focused on execution flow
     if (/^(public\s+class|class\s+\w+\s*\{|int\s+main\s*\(|public\s+static\s+void\s+main)/.test(trimmed)) {
       const fnLabel = trimmed.replace(/\{$/, '').trim();
       const n = pushNode('process', `Enter ${fnLabel}`, lineNum);
-      link(prevId, n.id);
+      link(prevId, n.id, pendingEdgeLabel);
+      pendingEdgeLabel = undefined;
       prevId = n.id;
       continue;
     }
@@ -81,52 +82,64 @@ export function buildFlowchart(source: string, language: LanguageId): FlowchartG
     if (/^(if|elif|else\s+if)\b/.test(trimmed)) {
       const cond = trimmed.replace(/^(if|elif|else\s+if)\s*\(?/, '').replace(/\)?\s*[:{]?\s*$/, '');
       const dec = pushNode('decision', `${cond}?`, lineNum);
-      link(prevId, dec.id);
+      link(prevId, dec.id, pendingEdgeLabel);
+      pendingEdgeLabel = 'True / Next';
+      prevId = dec.id;
+      continue;
+    }
+
+    if (/^else\b/.test(trimmed)) {
+      const dec = pushNode('decision', 'Else Branch', lineNum);
+      link(prevId, dec.id, 'False');
+      pendingEdgeLabel = 'Else';
       prevId = dec.id;
       continue;
     }
 
     if (/^(for|while)\b/.test(trimmed)) {
       const cond = trimmed.replace(/^(for|while)\s*\(?/, '').replace(/\)?\s*[:{]?\s*$/, '');
-      const dec = pushNode('decision', `Loop: ${cond || 'condition'}`, lineNum);
-      link(prevId, dec.id);
-      // Show loop back-edge visually on the decision node
-      link(dec.id, dec.id, 'Repeat', true);
-      prevId = dec.id;
+      const loopNode = pushNode('loop', `Loop: ${cond || 'condition'}`, lineNum);
+      link(prevId, loopNode.id, pendingEdgeLabel);
+      link(loopNode.id, loopNode.id, 'Repeat', true);
+      pendingEdgeLabel = 'Exit';
+      prevId = loopNode.id;
       continue;
     }
 
     if (/\b(std::cout|cout|printf|print\s*\(|System\.out\.|console\.log)/.test(trimmed)) {
       const out = pushNode('output', `Output: ${trimmed.replace(/;$/, '')}`, lineNum);
-      link(prevId, out.id);
+      link(prevId, out.id, pendingEdgeLabel);
+      pendingEdgeLabel = undefined;
       prevId = out.id;
       continue;
     }
 
     if (/\b(cin|scanf|input\s*\(|Scanner)/.test(trimmed)) {
       const inp = pushNode('input', `Input: ${trimmed.replace(/;$/, '')}`, lineNum);
-      link(prevId, inp.id);
+      link(prevId, inp.id, pendingEdgeLabel);
+      pendingEdgeLabel = undefined;
       prevId = inp.id;
       continue;
     }
 
     if (/^return\b/.test(trimmed)) {
       const ret = pushNode('process', trimmed.replace(/;$/, ''), lineNum);
-      link(prevId, ret.id);
+      link(prevId, ret.id, pendingEdgeLabel);
+      pendingEdgeLabel = undefined;
       prevId = ret.id;
       continue;
     }
 
     const proc = pushNode('process', trimmed.replace(/;$/, ''), lineNum);
-    link(prevId, proc.id);
+    link(prevId, proc.id, pendingEdgeLabel);
+    pendingEdgeLabel = undefined;
     prevId = proc.id;
 
-    // Guard very long files so SVG flowchart stays clean and snappy
     if (nodes.length >= 24) break;
   }
 
   const endNode = pushNode('end', 'End Execution', Math.max(1, lines.length));
-  link(prevId, endNode.id);
+  link(prevId, endNode.id, pendingEdgeLabel);
 
   return { nodes, edges };
 }

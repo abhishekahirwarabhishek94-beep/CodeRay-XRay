@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { BookOpen, ChevronUp } from 'lucide-react';
 import { getLanguageConfig } from './engine';
 import { ExplanationLanguage, LanguageId, VisualizerFrame } from './engine/types';
 import { TopNav } from './components/TopNav';
@@ -216,7 +217,7 @@ export function App() {
   };
 
   return (
-    <div className="h-screen w-screen flex flex-col bg-[#0B0F19] text-slate-100 overflow-hidden">
+    <div className="min-h-screen lg:h-screen w-screen flex flex-col bg-[#0B0F19] text-slate-100 lg:overflow-hidden">
       <TopNav
         language={language}
         onSelectLanguage={handleSelectLanguage}
@@ -237,16 +238,15 @@ export function App() {
       />
 
       {/* Main Responsive Workspace */}
-      <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-        {/* Top Row (or Left+Center when Learning Panel is docked right) */}
+      <div className="flex-1 min-h-0 flex flex-col lg:overflow-hidden">
         <div
-          className={`flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden ${
+          className={`flex-1 min-h-0 flex flex-col lg:flex-row lg:overflow-hidden ${
             showLearningPanel && learningDock === 'bottom' ? 'lg:h-[58%]' : ''
           }`}
         >
           {/* Left Panel: Code Editor + Output + Diagnostics */}
           <div
-            className={`w-full min-h-0 h-[45vh] lg:h-full ${
+            className={`w-full min-h-0 h-[520px] lg:h-full ${
               showLearningPanel && learningDock === 'right'
                 ? 'lg:w-[32%]'
                 : 'lg:w-[40%]'
@@ -274,7 +274,7 @@ export function App() {
 
           {/* Center/Right Panel: Adaptive Visualizer */}
           <div
-            className={`w-full min-h-0 h-[45vh] lg:h-full ${
+            className={`w-full min-h-0 h-[520px] lg:h-full ${
               showLearningPanel && learningDock === 'right'
                 ? 'lg:w-[38%]'
                 : 'lg:w-[60%]'
@@ -285,7 +285,7 @@ export function App() {
 
           {/* Optional Right-Docked Learning Panel */}
           {showLearningPanel && learningDock === 'right' && (
-            <div className="w-full lg:w-[30%] h-[42vh] lg:h-full min-h-0 lg:border-l border-[#1E293B]">
+            <div className="w-full lg:w-[30%] h-[420px] lg:h-full min-h-0 lg:border-l border-[#1E293B]">
               <LearningPanel
                 code={code}
                 language={language}
@@ -293,6 +293,9 @@ export function App() {
                 currentFrame={currentFrame}
                 stepIndex={safeStepIndex}
                 onSelectStep={handleSelectStep}
+                onStepBackward={handleStepBackward}
+                onStepForward={handleStepForward}
+                onReset={handleReset}
                 onJumpToLine={handleJumpToLine}
                 onRunAll={handleRunAll}
                 explanationLang={explanationLang}
@@ -304,21 +307,41 @@ export function App() {
         </div>
 
         {/* Bottom-Docked Learn & Understand Panel */}
-        {showLearningPanel && learningDock === 'bottom' && (
-          <div className="h-[42%] min-h-[240px] shrink-0 border-t border-[#1E293B]">
-            <LearningPanel
-              code={code}
-              language={language}
-              frames={frames}
-              currentFrame={currentFrame}
-              stepIndex={safeStepIndex}
-              onSelectStep={handleSelectStep}
-              onJumpToLine={handleJumpToLine}
-              onRunAll={handleRunAll}
-              explanationLang={explanationLang}
-              onChangeExplanationLang={setExplanationLang}
-              onClose={() => setShowLearningPanel(false)}
-            />
+        {showLearningPanel ? (
+          learningDock === 'bottom' && (
+            <div className="h-[420px] lg:h-[42%] min-h-[240px] shrink-0 border-t border-[#1E293B]">
+              <LearningPanel
+                code={code}
+                language={language}
+                frames={frames}
+                currentFrame={currentFrame}
+                stepIndex={safeStepIndex}
+                onSelectStep={handleSelectStep}
+                onStepBackward={handleStepBackward}
+                onStepForward={handleStepForward}
+                onReset={handleReset}
+                onJumpToLine={handleJumpToLine}
+                onRunAll={handleRunAll}
+                explanationLang={explanationLang}
+                onChangeExplanationLang={setExplanationLang}
+                onClose={() => setShowLearningPanel(false)}
+              />
+            </div>
+          )
+        ) : (
+          <div className="shrink-0 border-t border-[#1E293B] bg-[#0D1320] px-4 py-1.5 flex items-center justify-between">
+            <span className="text-[11px] font-mono text-slate-400">
+              Learn &amp; Understand Toolkit collapsed (Step {safeStepIndex + 1}/{frames.length} · Line {currentFrame.line})
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowLearningPanel(true)}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/40"
+            >
+              <BookOpen className="w-3.5 h-3.5" />
+              <span>Expand Learn &amp; Understand</span>
+              <ChevronUp className="w-3.5 h-3.5" />
+            </button>
           </div>
         )}
       </div>

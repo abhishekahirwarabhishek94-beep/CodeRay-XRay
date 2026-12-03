@@ -211,7 +211,19 @@ export interface LocalizedText {
 export interface LineExplanation {
   line: number;
   code: string;
-  category: 'declaration' | 'pointer' | 'memory' | 'function' | 'control' | 'output' | 'markup' | 'style' | 'comment' | 'other';
+  category:
+    | 'declaration'
+    | 'pointer'
+    | 'memory'
+    | 'function'
+    | 'control'
+    | 'output'
+    | 'markup'
+    | 'style'
+    | 'comment'
+    | 'unsupported'
+    | 'other';
+  isUnsupported?: boolean;
   what: LocalizedText;
   why: LocalizedText;
   how: LocalizedText;
@@ -226,7 +238,7 @@ export interface BeginnerAnalogy {
   exampleInCode?: string;
 }
 
-export type FlowchartNodeKind = 'start' | 'input' | 'process' | 'decision' | 'output' | 'end';
+export type FlowchartNodeKind = 'start' | 'input' | 'process' | 'decision' | 'loop' | 'output' | 'end';
 
 export interface FlowchartNode {
   id: string;

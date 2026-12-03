@@ -7,7 +7,7 @@ import {
   Trophy,
   GitCompare,
   Languages,
-  X,
+  ChevronDown,
 } from 'lucide-react';
 import {
   ExplanationLanguage,
@@ -36,6 +36,9 @@ interface LearningPanelProps {
   currentFrame: VisualizerFrame;
   stepIndex: number;
   onSelectStep: (idx: number) => void;
+  onStepBackward: () => void;
+  onStepForward: () => void;
+  onReset: () => void;
   onJumpToLine: (line: number) => void;
   onRunAll: () => void;
   explanationLang: ExplanationLanguage;
@@ -45,10 +48,10 @@ interface LearningPanelProps {
 
 const TABS: { id: LearningTabId; label: string; icon: React.ReactNode }[] = [
   { id: 'dry-run', label: 'Dry Run & Watch', icon: <History className="w-3.5 h-3.5" /> },
-  { id: 'explain', label: 'Line Explain & Path', icon: <BookOpen className="w-3.5 h-3.5" /> },
+  { id: 'explain', label: 'Explain', icon: <BookOpen className="w-3.5 h-3.5" /> },
   { id: 'flowchart', label: 'Flowchart', icon: <GitCommitHorizontal className="w-3.5 h-3.5" /> },
-  { id: 'insights', label: 'Summary, Errors & Big-O', icon: <Gauge className="w-3.5 h-3.5" /> },
-  { id: 'practice', label: 'Predict & Quiz', icon: <Trophy className="w-3.5 h-3.5" /> },
+  { id: 'insights', label: 'Summary & Big-O', icon: <Gauge className="w-3.5 h-3.5" /> },
+  { id: 'practice', label: 'Quiz & Predict', icon: <Trophy className="w-3.5 h-3.5" /> },
   { id: 'compare', label: 'Compare & Glossary', icon: <GitCompare className="w-3.5 h-3.5" /> },
 ];
 
@@ -59,13 +62,16 @@ export const LearningPanel: React.FC<LearningPanelProps> = ({
   currentFrame,
   stepIndex,
   onSelectStep,
+  onStepBackward,
+  onStepForward,
+  onReset,
   onJumpToLine,
   onRunAll,
   explanationLang,
   onChangeExplanationLang,
   onClose,
 }) => {
-  const [activeTab, setActiveTab] = useState<LearningTabId>('explain');
+  const [activeTab, setActiveTab] = useState<LearningTabId>('dry-run');
 
   return (
     <section
@@ -114,10 +120,12 @@ export const LearningPanel: React.FC<LearningPanelProps> = ({
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close Learn and Understand Panel"
-            className="p-1 rounded-md text-slate-400 hover:text-slate-200 hover:bg-slate-800"
+            aria-label="Collapse Learn and Understand Panel"
+            title="Collapse Learning Panel"
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] text-slate-400 hover:text-slate-200 hover:bg-slate-800 border border-[#1E293B]"
           >
-            <X className="w-4 h-4" />
+            <ChevronDown className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Collapse</span>
           </button>
         </div>
       </div>
@@ -129,6 +137,9 @@ export const LearningPanel: React.FC<LearningPanelProps> = ({
             frames={frames}
             stepIndex={stepIndex}
             onSelectStep={onSelectStep}
+            onStepBackward={onStepBackward}
+            onStepForward={onStepForward}
+            onReset={onReset}
             explanationLang={explanationLang}
           />
         )}
@@ -136,7 +147,9 @@ export const LearningPanel: React.FC<LearningPanelProps> = ({
           <LineAndConceptView
             code={code}
             language={language}
-            activeLine={currentFrame.line}
+            frames={frames}
+            stepIndex={stepIndex}
+            currentFrame={currentFrame}
             explanationLang={explanationLang}
             onJumpToLine={onJumpToLine}
           />
