@@ -1,5 +1,6 @@
 import {
   Diagnostic,
+  HeapObjectEntry,
   HeapObjectSnapshot,
   PointerArrow,
   StackFrameSnapshot,
@@ -609,6 +610,8 @@ interface JHeapObj {
   arrItems?: JVal[];
   fields?: Map<string, JVal>;
   justUpdated?: boolean;
+  cachedEntries?: HeapObjectEntry[];
+  cachedSnapshot?: HeapObjectSnapshot;
 }
 
 interface JFrame {
@@ -633,6 +636,11 @@ class JavaTracer {
   private nextVarSeq = 1;
   private nextObjSeq = 1;
   private stepCount = 0;
+  private cachedStdoutChunkCount = -1;
+  private cachedStdoutText = '';
+  private cachedStdoutLines: string[] = [];
+  private cachedDiagnosticsLen = -1;
+  private cachedDiagnosticsSnapshot: Diagnostic[] = [];
 
   constructor(source: string, classes: Map<string, JClassDef>) {
     this.sourceLines = source.split(/\r?\n/);
@@ -760,6 +768,11 @@ class JavaTracer {
       justUpdated: true,
     });
     return id;
+  }
+
+  private markHeapUpdated(obj: JHeapObj) {
+    obj.justUpdated = true;
+    obj.cachedEntries = undefined;
   }
 
   private defaultVal(t: string): JVal {
@@ -1021,7 +1034,7 @@ class JavaTracer {
           const cur = obj.fields!.get(expr.target.name) ?? { kind: 'null' as const };
           const next = expr.op === '=' ? rhs : this.applyBin(expr.op.slice(0, -1), cur, rhs, expr.line);
           obj.fields!.set(expr.target.name, next);
-          obj.justUpdated = true;
+          this.markHeapUpdated(obj);
           return next;
         }
         if (expr.target.kind === 'index') {
@@ -1034,7 +1047,7 @@ class JavaTracer {
           }
           const next = expr.op === '=' ? rhs : this.applyBin(expr.op.slice(0, -1), obj.arrItems![idx], rhs, expr.line);
           obj.arrItems![idx] = next;
-          obj.justUpdated = true;
+          this.markHeapUpdated(obj);
           return next;
         }
         throw new JError('Invalid assignment target', expr.line);
@@ -1325,54 +1338,125 @@ class JavaTracer {
       const rc = refCounts.get(obj.id) ?? 0;
       if (rc === 0) continue;
       if (obj.kind === 'string') {
-        heapObjects.push({
-          id: obj.id,
-          label: obj.label,
-          typeName: obj.typeName,
-          kind: 'string',
-          pooled: obj.pooled,
-          isMutable: false,
-          refCount: rc,
-          justUpdated: obj.justUpdated,
-          scalarPreview: `"${obj.strValue}"`,
-          entries: [{ key: 'value', value: `"${obj.strValue}"` }],
-        });
+        let entries = obj.cachedEntries;
+        if (!entries) {
+          entries = [{ key: 'value', value: `"${obj.strValue}"` }];
+          Object.freeze(entries);
+          obj.cachedEntries = entries;
+        }
+        const cached = obj.cachedSnapshot;
+        if (
+          cached &&
+          cached.entries === entries &&
+          cached.refCount === rc &&
+          cached.justUpdated === obj.justUpdated
+        ) {
+          heapObjects.push(cached);
+        } else {
+          const snap: HeapObjectSnapshot = {
+            id: obj.id,
+            label: obj.label,
+            typeName: obj.typeName,
+            kind: 'string',
+            pooled: obj.pooled,
+            isMutable: false,
+            refCount: rc,
+            justUpdated: obj.justUpdated,
+            scalarPreview: `"${obj.strValue}"`,
+            entries,
+          };
+          Object.freeze(snap);
+          obj.cachedSnapshot = snap;
+          heapObjects.push(snap);
+        }
       } else if (obj.kind === 'array') {
-        heapObjects.push({
-          id: obj.id,
-          label: obj.label,
-          typeName: obj.typeName,
-          kind: 'array',
-          isMutable: true,
-          refCount: rc,
-          justUpdated: obj.justUpdated,
-          entries: obj.arrItems!.map((it, idx) => ({
+        let entries = obj.cachedEntries;
+        if (!entries) {
+          entries = obj.arrItems!.map((it, idx) => ({
             key: `[${idx}]`,
             value: this.formatVal(it),
             isRef: it.kind === 'ref',
             targetObjectId: it.kind === 'ref' ? it.objectId : undefined,
-          })),
-        });
+          }));
+          Object.freeze(entries);
+          obj.cachedEntries = entries;
+        }
+        const cached = obj.cachedSnapshot;
+        if (
+          cached &&
+          cached.entries === entries &&
+          cached.refCount === rc &&
+          cached.justUpdated === obj.justUpdated
+        ) {
+          heapObjects.push(cached);
+        } else {
+          const snap: HeapObjectSnapshot = {
+            id: obj.id,
+            label: obj.label,
+            typeName: obj.typeName,
+            kind: 'array',
+            isMutable: true,
+            refCount: rc,
+            justUpdated: obj.justUpdated,
+            entries,
+          };
+          Object.freeze(snap);
+          obj.cachedSnapshot = snap;
+          heapObjects.push(snap);
+        }
       } else {
-        heapObjects.push({
-          id: obj.id,
-          label: obj.label,
-          typeName: obj.typeName,
-          kind: 'instance',
-          isMutable: true,
-          refCount: rc,
-          justUpdated: obj.justUpdated,
-          entries: Array.from(obj.fields!.entries()).map(([k, fv]) => ({
+        let entries = obj.cachedEntries;
+        if (!entries) {
+          entries = Array.from(obj.fields!.entries()).map(([k, fv]) => ({
             key: k,
             value: this.formatVal(fv),
             isRef: fv.kind === 'ref',
             targetObjectId: fv.kind === 'ref' ? fv.objectId : undefined,
-          })),
-        });
+          }));
+          Object.freeze(entries);
+          obj.cachedEntries = entries;
+        }
+        const cached = obj.cachedSnapshot;
+        if (
+          cached &&
+          cached.entries === entries &&
+          cached.refCount === rc &&
+          cached.justUpdated === obj.justUpdated
+        ) {
+          heapObjects.push(cached);
+        } else {
+          const snap: HeapObjectSnapshot = {
+            id: obj.id,
+            label: obj.label,
+            typeName: obj.typeName,
+            kind: 'instance',
+            isMutable: true,
+            refCount: rc,
+            justUpdated: obj.justUpdated,
+            entries,
+          };
+          Object.freeze(snap);
+          obj.cachedSnapshot = snap;
+          heapObjects.push(snap);
+        }
       }
     }
 
-    const stdoutText = this.stdoutChunks.join('');
+    if (this.stdoutChunks.length !== this.cachedStdoutChunkCount) {
+      if (this.stdoutChunks.length === this.cachedStdoutChunkCount + 1 && this.cachedStdoutChunkCount >= 0) {
+        this.cachedStdoutText += this.stdoutChunks[this.cachedStdoutChunkCount];
+      } else {
+        this.cachedStdoutText = this.stdoutChunks.join('');
+      }
+      this.cachedStdoutLines = Object.freeze(
+        this.cachedStdoutText ? this.cachedStdoutText.split('\n') : []
+      ) as string[];
+      this.cachedStdoutChunkCount = this.stdoutChunks.length;
+    }
+    if (this.diagnostics.length !== this.cachedDiagnosticsLen) {
+      this.cachedDiagnosticsSnapshot = Object.freeze([...this.diagnostics]) as Diagnostic[];
+      this.cachedDiagnosticsLen = this.diagnostics.length;
+    }
     this.frames.push({
       language: 'java',
       mode: 'object-graph',
@@ -1384,9 +1468,9 @@ class JavaTracer {
       heapBlocks: [],
       heapObjects,
       arrows,
-      stdout: stdoutText ? stdoutText.split('\n') : [],
-      stdoutText,
-      diagnostics: [...this.diagnostics],
+      stdout: this.cachedStdoutLines,
+      stdoutText: this.cachedStdoutText,
+      diagnostics: this.cachedDiagnosticsSnapshot,
       newDiagnostics,
       halted,
       haltReason,

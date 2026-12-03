@@ -30,7 +30,7 @@ const COLOR_MAP: Record<PointerArrow['kind'], string> = {
   reference: '#7DD3FC',
 };
 
-export const PointerArrowsOverlay: React.FC<PointerArrowsOverlayProps> = ({
+export const PointerArrowsOverlay: React.FC<PointerArrowsOverlayProps> = React.memo(({
   containerRef,
   scrollContainerRef,
   arrows,
@@ -47,10 +47,13 @@ export const PointerArrowsOverlay: React.FC<PointerArrowsOverlayProps> = ({
     if (!container) return;
 
     const cRect = container.getBoundingClientRect();
-    setSvgSize({
-      width: Math.max(container.scrollWidth, cRect.width),
-      height: Math.max(container.scrollHeight, cRect.height),
-    });
+    const nextWidth = Math.max(container.scrollWidth, cRect.width);
+    const nextHeight = Math.max(container.scrollHeight, cRect.height);
+    setSvgSize((prev) =>
+      prev.width === nextWidth && prev.height === nextHeight
+        ? prev
+        : { width: nextWidth, height: nextHeight }
+    );
 
     const computed: ComputedPath[] = [];
     let stackArcCounter = 0;
@@ -355,4 +358,4 @@ export const PointerArrowsOverlay: React.FC<PointerArrowsOverlayProps> = ({
       })}
     </svg>
   );
-};
+});

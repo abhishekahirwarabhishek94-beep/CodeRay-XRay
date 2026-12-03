@@ -1,12 +1,67 @@
 import { Diagnostic, ErrorExplanation, LanguageId } from '../types';
 import { explainCodeLines } from './lineExplainer';
 
+interface SourceDiagContext {
+  lines: string[];
+  unsupported: ErrorExplanation[];
+}
+
+const MAX_SOURCE_DIAG_CACHE = 40;
+const sourceDiagCache = new Map<string, SourceDiagContext>();
+
+function getSourceDiagContext(source: string, language: LanguageId): SourceDiagContext {
+  const key = `${language}\0${source}`;
+  const hit = sourceDiagCache.get(key);
+  if (hit) {
+    sourceDiagCache.delete(key);
+    sourceDiagCache.set(key, hit);
+    return hit;
+  }
+
+  const lines = source.split(/\r?\n/);
+  const unsupported: ErrorExplanation[] = [];
+  if (source.trim().length > 0) {
+    const lineExps = explainCodeLines(source, language);
+    for (const le of lineExps) {
+      if (le.isUnsupported) {
+        unsupported.push({
+          diagnosticId: `unsupported_l${le.line}`,
+          line: le.line,
+          category: 'unsupported',
+          severity: 'warning',
+          title: 'Unsupported Subset Construct',
+          whereOccurred: `Line ${le.line}: \`${le.code.trim()}\``,
+          whatWentWrong: le.what,
+          whyHappened: le.why,
+          howToFix: le.whatChanges,
+        });
+      }
+    }
+  }
+
+  const ctx: SourceDiagContext = {
+    lines,
+    unsupported: Object.freeze(unsupported) as ErrorExplanation[],
+  };
+  if (sourceDiagCache.size >= MAX_SOURCE_DIAG_CACHE) {
+    const oldest = sourceDiagCache.keys().next().value;
+    if (oldest !== undefined) sourceDiagCache.delete(oldest);
+  }
+  sourceDiagCache.set(key, ctx);
+  return ctx;
+}
+
 export function explainDiagnostics(
   diagnostics: Diagnostic[],
   source: string,
   language: LanguageId
 ): ErrorExplanation[] {
-  const lines = source.split(/\r?\n/);
+  const ctx = getSourceDiagContext(source, language);
+  if (diagnostics.length === 0) {
+    return ctx.unsupported;
+  }
+
+  const { lines, unsupported } = ctx;
   const syntaxErrorLines = new Set<number>();
 
   const results: ErrorExplanation[] = diagnostics.map((d): ErrorExplanation => {
@@ -211,21 +266,10 @@ export function explainDiagnostics(
   });
 
   // Also include unsupported interpreter constructs transparently
-  if (source.trim().length > 0) {
-    const lineExps = explainCodeLines(source, language);
-    for (const le of lineExps) {
-      if (le.isUnsupported && !syntaxErrorLines.has(le.line)) {
-        results.push({
-          diagnosticId: `unsupported_l${le.line}`,
-          line: le.line,
-          category: 'unsupported',
-          severity: 'warning',
-          title: 'Unsupported Subset Construct',
-          whereOccurred: `Line ${le.line}: \`${le.code.trim()}\``,
-          whatWentWrong: le.what,
-          whyHappened: le.why,
-          howToFix: le.whatChanges,
-        });
+  if (unsupported.length > 0) {
+    for (const item of unsupported) {
+      if (!syntaxErrorLines.has(item.line)) {
+        results.push(item);
       }
     }
   }

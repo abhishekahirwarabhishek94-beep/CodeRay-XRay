@@ -1,8 +1,25 @@
 import { BeginnerAnalogy, LanguageId, LineExplanation } from '../types';
 
+const MAX_LINE_EXPLAIN_CACHE = 40;
+const lineExplainCache = new Map<string, LineExplanation[]>();
+
 export function explainCodeLines(source: string, language: LanguageId): LineExplanation[] {
+  const key = `${language}\0${source}`;
+  const hit = lineExplainCache.get(key);
+  if (hit) {
+    // Refresh MRU order
+    lineExplainCache.delete(key);
+    lineExplainCache.set(key, hit);
+    return hit;
+  }
   const lines = source.split(/\r?\n/);
-  return lines.map((raw, idx) => explainSingleLine(raw, idx + 1, language));
+  const result = Object.freeze(lines.map((raw, idx) => explainSingleLine(raw, idx + 1, language))) as LineExplanation[];
+  if (lineExplainCache.size >= MAX_LINE_EXPLAIN_CACHE) {
+    const oldest = lineExplainCache.keys().next().value;
+    if (oldest !== undefined) lineExplainCache.delete(oldest);
+  }
+  lineExplainCache.set(key, result);
+  return result;
 }
 
 function detectUnsupportedConstruct(trimmed: string, language: LanguageId): string | null {

@@ -26,7 +26,7 @@ function loadCompletedTopics(): string[] {
   }
 }
 
-export const LineAndConceptView: React.FC<LineAndConceptViewProps> = ({
+export const LineAndConceptView: React.FC<LineAndConceptViewProps> = React.memo(({
   code,
   language,
   frames,
@@ -328,4 +328,4 @@ export const LineAndConceptView: React.FC<LineAndConceptViewProps> = ({
       </div>
     </div>
   );
-};
+});

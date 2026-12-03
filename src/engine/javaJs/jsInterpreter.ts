@@ -1,5 +1,6 @@
 import {
   Diagnostic,
+  HeapObjectEntry,
   HeapObjectSnapshot,
   PointerArrow,
   StackFrameSnapshot,
@@ -519,6 +520,10 @@ interface JsEnv {
   parent: JsEnv | null;
   vars: Map<string, JsVarSlot>;
   capturedByClosure: boolean;
+  cachedEntries?: HeapObjectEntry[];
+  cachedHasRef?: boolean;
+  cachedTypeVersion?: number;
+  cachedSnapshot?: HeapObjectSnapshot;
 }
 
 interface JsHeapObj {
@@ -533,6 +538,10 @@ interface JsHeapObj {
   fnBody?: JsStmt[];
   closureEnv?: JsEnv;
   justUpdated?: boolean;
+  cachedEntries?: HeapObjectEntry[];
+  cachedHasRef?: boolean;
+  cachedTypeVersion?: number;
+  cachedSnapshot?: HeapObjectSnapshot;
 }
 
 class JsTracer {
@@ -547,6 +556,18 @@ class JsTracer {
   private nextVarSeq = 1;
   private nextObjSeq = 1;
   private stepCount = 0;
+  private typeNameVersion = 0;
+  private cachedStdoutChunkCount = -1;
+  private cachedStdoutText = '';
+  private cachedStdoutLines: string[] = [];
+  private cachedDiagnosticsLen = -1;
+  private cachedDiagnosticsSnapshot: Diagnostic[] = [];
+
+  private markHeapUpdated(obj: JsHeapObj, typeNameChanged = false) {
+    obj.justUpdated = true;
+    obj.cachedEntries = undefined;
+    if (typeNameChanged) this.typeNameVersion++;
+  }
 
   constructor(source: string) {
     this.sourceLines = source.split(/\r?\n/);
@@ -742,24 +763,28 @@ class JsTracer {
         for (const s of stmt.body) this.execStmt(s);
         return;
       case 'fnDecl': {
-        const fnObjId = this.allocClosure(stmt.name, stmt.params, stmt.body, this.curEnv());
-        this.curEnv().vars.set(stmt.name, {
+        const env = this.curEnv();
+        const fnObjId = this.allocClosure(stmt.name, stmt.params, stmt.body, env);
+        env.vars.set(stmt.name, {
           id: `jsvar_${this.nextVarSeq++}`,
           value: { kind: 'ref', objectId: fnObjId },
           declKind: 'fn',
           justUpdated: true,
         });
+        env.cachedEntries = undefined;
         return;
       }
       case 'varDecl': {
         this.clearUpdates();
         const val: JsVal = stmt.init ? this.evalExpr(stmt.init) : { kind: 'undefined' };
-        this.curEnv().vars.set(stmt.name, {
+        const env = this.curEnv();
+        env.vars.set(stmt.name, {
           id: `jsvar_${this.nextVarSeq++}`,
           value: val,
           declKind: stmt.declKind,
           justUpdated: true,
         });
+        env.cachedEntries = undefined;
         let detail = `${stmt.declKind} ${stmt.name} = ${this.formatVal(val)}`;
         if (val.kind === 'ref') {
           const obj = this.heapObjects.get(val.objectId);
@@ -957,6 +982,7 @@ class JsTracer {
           const next = expr.op === '=' ? rhs : this.applyBin(expr.op.slice(0, -1), b.slot.value, rhs);
           b.slot.value = next;
           b.slot.justUpdated = true;
+          b.env.cachedEntries = undefined;
           return next;
         }
         if (expr.target.kind === 'member') {
@@ -967,7 +993,7 @@ class JsTracer {
           const cur = obj.objProps!.get(expr.target.name) ?? { kind: 'undefined' as const };
           const next = expr.op === '=' ? rhs : this.applyBin(expr.op.slice(0, -1), cur, rhs);
           obj.objProps!.set(expr.target.name, next);
-          obj.justUpdated = true;
+          this.markHeapUpdated(obj);
           return next;
         }
         if (expr.target.kind === 'index') {
@@ -980,7 +1006,7 @@ class JsTracer {
             const cur = obj.arrItems![i] ?? { kind: 'undefined' as const };
             const next = expr.op === '=' ? rhs : this.applyBin(expr.op.slice(0, -1), cur, rhs);
             obj.arrItems![i] = next;
-            obj.justUpdated = true;
+            this.markHeapUpdated(obj);
             return next;
           }
           if (obj?.kind === 'object') {
@@ -988,7 +1014,7 @@ class JsTracer {
             const cur = obj.objProps!.get(k) ?? { kind: 'undefined' as const };
             const next = expr.op === '=' ? rhs : this.applyBin(expr.op.slice(0, -1), cur, rhs);
             obj.objProps!.set(k, next);
-            obj.justUpdated = true;
+            this.markHeapUpdated(obj);
             return next;
           }
         }
@@ -1029,13 +1055,13 @@ class JsTracer {
               if (method === 'push') {
                 obj.arrItems!.push(...args);
                 obj.typeName = `Array(${obj.arrItems!.length})`;
-                obj.justUpdated = true;
+                this.markHeapUpdated(obj, true);
                 return { kind: 'number', value: obj.arrItems!.length };
               }
               if (method === 'pop') {
                 const popped = obj.arrItems!.pop() ?? { kind: 'undefined' as const };
                 obj.typeName = `Array(${obj.arrItems!.length})`;
-                obj.justUpdated = true;
+                this.markHeapUpdated(obj, true);
                 return popped;
               }
             }
@@ -1269,21 +1295,63 @@ class JsTracer {
                 envCursor === obj.closureEnv
                   ? `${obj.fnName}() [[Scopes]]`
                   : `${envCursor.name} [[Scopes]]`;
-              heapObjects.push({
-                id: cid,
-                label: `Closure Scope (Retained)`,
-                typeName: envOwnerLabel,
-                kind: 'closure',
-                isMutable: true,
-                refCount: envCursor === obj.closureEnv ? rc : 1,
-                justUpdated: Array.from(envCursor.vars.values()).some((s) => s.justUpdated),
-                entries: Array.from(envCursor.vars.entries()).map(([k, slot]) => ({
-                  key: k,
-                  value: this.formatVal(slot.value),
-                  isRef: slot.value.kind === 'ref',
-                  targetObjectId: slot.value.kind === 'ref' ? slot.value.objectId : undefined,
-                })),
-              });
+              const envRc = envCursor === obj.closureEnv ? rc : 1;
+              let envUpdated = false;
+              for (const s of envCursor.vars.values()) {
+                if (s.justUpdated) {
+                  envUpdated = true;
+                  break;
+                }
+              }
+              let entries = envCursor.cachedEntries;
+              if (!entries || (envCursor.cachedHasRef && envCursor.cachedTypeVersion !== this.typeNameVersion)) {
+                let hasRef = false;
+                entries = Array.from(envCursor.vars.entries()).map(([k, slot]) => {
+                  if (slot.value.kind === 'ref') {
+                    hasRef = true;
+                    return {
+                      key: k,
+                      value: this.formatVal(slot.value),
+                      isRef: true,
+                      targetObjectId: slot.value.objectId,
+                    };
+                  }
+                  return {
+                    key: k,
+                    value: this.formatVal(slot.value),
+                    isRef: false,
+                    targetObjectId: undefined,
+                  };
+                });
+                Object.freeze(entries);
+                envCursor.cachedEntries = entries;
+                envCursor.cachedHasRef = hasRef;
+                envCursor.cachedTypeVersion = this.typeNameVersion;
+              }
+              const cachedEnvSnap = envCursor.cachedSnapshot;
+              if (
+                cachedEnvSnap &&
+                cachedEnvSnap.entries === entries &&
+                cachedEnvSnap.refCount === envRc &&
+                cachedEnvSnap.justUpdated === envUpdated &&
+                cachedEnvSnap.typeName === envOwnerLabel
+              ) {
+                heapObjects.push(cachedEnvSnap);
+              } else {
+                const snap: HeapObjectSnapshot = {
+                  id: cid,
+                  label: `Closure Scope (Retained)`,
+                  typeName: envOwnerLabel,
+                  kind: 'closure',
+                  isMutable: true,
+                  refCount: envRc,
+                  justUpdated: envUpdated,
+                  entries,
+                };
+                Object.freeze(snap);
+                envCursor.cachedSnapshot = snap;
+                heapObjects.push(snap);
+              }
             }
           }
           envCursor = envCursor.parent;
@@ -1292,39 +1360,107 @@ class JsTracer {
       }
 
       if (obj.kind === 'array') {
-        heapObjects.push({
-          id: obj.id,
-          label: obj.label,
-          typeName: obj.typeName,
-          kind: 'array',
-          refCount: rc,
-          justUpdated: obj.justUpdated,
-          entries: obj.arrItems!.map((it, idx) => ({
-            key: `[${idx}]`,
-            value: this.formatVal(it),
-            isRef: it.kind === 'ref',
-            targetObjectId: it.kind === 'ref' ? it.objectId : undefined,
-          })),
-        });
+        let entries = obj.cachedEntries;
+        if (!entries || (obj.cachedHasRef && obj.cachedTypeVersion !== this.typeNameVersion)) {
+          let hasRef = false;
+          entries = obj.arrItems!.map((it, idx) => {
+            const isRef = it.kind === 'ref';
+            if (isRef) hasRef = true;
+            return {
+              key: `[${idx}]`,
+              value: this.formatVal(it),
+              isRef,
+              targetObjectId: isRef ? it.objectId : undefined,
+            };
+          });
+          Object.freeze(entries);
+          obj.cachedEntries = entries;
+          obj.cachedHasRef = hasRef;
+          obj.cachedTypeVersion = this.typeNameVersion;
+        }
+        const cached = obj.cachedSnapshot;
+        if (
+          cached &&
+          cached.entries === entries &&
+          cached.refCount === rc &&
+          cached.justUpdated === obj.justUpdated &&
+          cached.typeName === obj.typeName
+        ) {
+          heapObjects.push(cached);
+        } else {
+          const snap: HeapObjectSnapshot = {
+            id: obj.id,
+            label: obj.label,
+            typeName: obj.typeName,
+            kind: 'array',
+            refCount: rc,
+            justUpdated: obj.justUpdated,
+            entries,
+          };
+          Object.freeze(snap);
+          obj.cachedSnapshot = snap;
+          heapObjects.push(snap);
+        }
       } else {
-        heapObjects.push({
-          id: obj.id,
-          label: obj.label,
-          typeName: obj.typeName,
-          kind: 'object',
-          refCount: rc,
-          justUpdated: obj.justUpdated,
-          entries: Array.from(obj.objProps!.entries()).map(([k, v]) => ({
-            key: k,
-            value: this.formatVal(v),
-            isRef: v.kind === 'ref',
-            targetObjectId: v.kind === 'ref' ? v.objectId : undefined,
-          })),
-        });
+        let entries = obj.cachedEntries;
+        if (!entries || (obj.cachedHasRef && obj.cachedTypeVersion !== this.typeNameVersion)) {
+          let hasRef = false;
+          entries = Array.from(obj.objProps!.entries()).map(([k, v]) => {
+            const isRef = v.kind === 'ref';
+            if (isRef) hasRef = true;
+            return {
+              key: k,
+              value: this.formatVal(v),
+              isRef,
+              targetObjectId: isRef ? v.objectId : undefined,
+            };
+          });
+          Object.freeze(entries);
+          obj.cachedEntries = entries;
+          obj.cachedHasRef = hasRef;
+          obj.cachedTypeVersion = this.typeNameVersion;
+        }
+        const cached = obj.cachedSnapshot;
+        if (
+          cached &&
+          cached.entries === entries &&
+          cached.refCount === rc &&
+          cached.justUpdated === obj.justUpdated &&
+          cached.typeName === obj.typeName
+        ) {
+          heapObjects.push(cached);
+        } else {
+          const snap: HeapObjectSnapshot = {
+            id: obj.id,
+            label: obj.label,
+            typeName: obj.typeName,
+            kind: 'object',
+            refCount: rc,
+            justUpdated: obj.justUpdated,
+            entries,
+          };
+          Object.freeze(snap);
+          obj.cachedSnapshot = snap;
+          heapObjects.push(snap);
+        }
       }
     }
 
-    const stdoutText = this.stdoutChunks.join('');
+    if (this.stdoutChunks.length !== this.cachedStdoutChunkCount) {
+      if (this.stdoutChunks.length === this.cachedStdoutChunkCount + 1 && this.cachedStdoutChunkCount >= 0) {
+        this.cachedStdoutText += this.stdoutChunks[this.cachedStdoutChunkCount];
+      } else {
+        this.cachedStdoutText = this.stdoutChunks.join('');
+      }
+      this.cachedStdoutLines = Object.freeze(
+        this.cachedStdoutText ? this.cachedStdoutText.split('\n') : []
+      ) as string[];
+      this.cachedStdoutChunkCount = this.stdoutChunks.length;
+    }
+    if (this.diagnostics.length !== this.cachedDiagnosticsLen) {
+      this.cachedDiagnosticsSnapshot = Object.freeze([...this.diagnostics]) as Diagnostic[];
+      this.cachedDiagnosticsLen = this.diagnostics.length;
+    }
     this.frames.push({
       language: 'javascript',
       mode: 'object-graph',
@@ -1336,9 +1472,9 @@ class JsTracer {
       heapBlocks: [],
       heapObjects,
       arrows,
-      stdout: stdoutText ? stdoutText.split('\n') : [],
-      stdoutText,
-      diagnostics: [...this.diagnostics],
+      stdout: this.cachedStdoutLines,
+      stdoutText: this.cachedStdoutText,
+      diagnostics: this.cachedDiagnosticsSnapshot,
       newDiagnostics,
       halted,
       haltReason,

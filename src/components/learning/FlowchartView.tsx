@@ -11,7 +11,7 @@ interface FlowchartViewProps {
   onJumpToLine?: (line: number) => void;
 }
 
-export const FlowchartView: React.FC<FlowchartViewProps> = ({
+export const FlowchartView: React.FC<FlowchartViewProps> = React.memo(({
   code,
   language,
   activeLine,
@@ -213,4 +213,4 @@ export const FlowchartView: React.FC<FlowchartViewProps> = ({
       </div>
     </div>
   );
-};
+});

@@ -26,7 +26,7 @@ const LANG_RUNTIME_LABELS: Record<Exclude<LanguageId, 'cpp' | 'htmlcss'>, { stac
   javascript: { stack: 'Call Stack / Lex Env', heap: 'JS Object & Closure Heap' },
 };
 
-export const ObjectGraphCanvasPane: React.FC<ObjectGraphCanvasPaneProps> = ({
+export const ObjectGraphCanvasPane: React.FC<ObjectGraphCanvasPaneProps> = React.memo(({
   currentFrame,
 }) => {
   const scrollContainerRef = useRef<HTMLDivElement>(null);
@@ -205,7 +205,7 @@ export const ObjectGraphCanvasPane: React.FC<ObjectGraphCanvasPaneProps> = ({
       </div>
     </section>
   );
-};
+});
 
 const FrameVarCard: React.FC<{
   variable: StackVariable;

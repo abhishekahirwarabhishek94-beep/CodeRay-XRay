@@ -1,5 +1,6 @@
 import {
   Diagnostic,
+  HeapObjectEntry,
   HeapObjectSnapshot,
   PointerArrow,
   StackFrameSnapshot,
@@ -609,6 +610,8 @@ interface PyHeapObj {
   listItems?: PyVal[];
   dictEntries?: { key: string; value: PyVal }[];
   justUpdated?: boolean;
+  cachedEntries?: HeapObjectEntry[];
+  cachedSnapshot?: HeapObjectSnapshot;
 }
 
 interface PyFrame {
@@ -637,6 +640,11 @@ class PythonTracer {
   private nextVarSeq = 1;
   private nextObjSeq = 1;
   private stepCount = 0;
+  private cachedStdoutChunkCount = -1;
+  private cachedStdoutText = '';
+  private cachedStdoutLines: string[] = [];
+  private cachedDiagnosticsLen = -1;
+  private cachedDiagnosticsSnapshot: Diagnostic[] = [];
 
   constructor(source: string) {
     this.sourceLines = source.split(/\r?\n/);
@@ -741,6 +749,11 @@ class PythonTracer {
       justUpdated: true,
     });
     return id;
+  }
+
+  private markHeapUpdated(obj: PyHeapObj) {
+    obj.justUpdated = true;
+    obj.cachedEntries = undefined;
   }
 
   private formatPyVal(val: PyVal): string {
@@ -961,7 +974,7 @@ class PythonTracer {
               rhs = this.applyBinaryOp(stmt.op.slice(0, -1), obj.listItems![idx], rhs, stmt.line);
             }
             obj.listItems![idx] = rhs;
-            obj.justUpdated = true;
+            this.markHeapUpdated(obj);
             this.recordSnapshot(stmt.line, `Updated ${obj.label}[${idx}] = ${this.formatPyVal(rhs)}.`, [], false, undefined, false);
             return;
           }
@@ -973,7 +986,7 @@ class PythonTracer {
             }
             if (existing) existing.value = rhs;
             else obj.dictEntries!.push({ key, value: rhs });
-            obj.justUpdated = true;
+            this.markHeapUpdated(obj);
             this.recordSnapshot(stmt.line, `Set ${obj.label}['${key}'] = ${this.formatPyVal(rhs)}.`, [], false, undefined, false);
             return;
           }
@@ -1113,12 +1126,12 @@ class PythonTracer {
             if (obj?.kind === 'list') {
               if (method === 'append') {
                 obj.listItems!.push(args[0] ?? { kind: 'none' });
-                obj.justUpdated = true;
+                this.markHeapUpdated(obj);
                 return { kind: 'none' };
               }
               if (method === 'pop') {
                 if (obj.listItems!.length === 0) throw new PyRuntimeError('IndexError: pop from empty list', expr.line);
-                obj.justUpdated = true;
+                this.markHeapUpdated(obj);
                 return obj.listItems!.pop()!;
               }
               if (method === 'copy') {
@@ -1126,7 +1139,7 @@ class PythonTracer {
               }
               if (method === 'clear') {
                 obj.listItems!.length = 0;
-                obj.justUpdated = true;
+                this.markHeapUpdated(obj);
                 return { kind: 'none' };
               }
             }
@@ -1141,7 +1154,7 @@ class PythonTracer {
               }
               if (method === 'clear') {
                 obj.dictEntries!.length = 0;
-                obj.justUpdated = true;
+                this.markHeapUpdated(obj);
                 return { kind: 'none' };
               }
               if (method === 'keys') {
@@ -1397,41 +1410,97 @@ class PythonTracer {
       const rc = refCounts.get(obj.id) ?? 0;
       if (rc === 0) continue; // Garbage-collected / unreferenced objects hidden
       if (obj.kind === 'list' || obj.kind === 'tuple') {
-        heapObjects.push({
-          id: obj.id,
-          label: obj.label,
-          typeName: `${obj.kind} (${obj.listItems!.length})`,
-          kind: obj.kind,
-          isMutable: obj.kind === 'list',
-          refCount: rc,
-          justUpdated: obj.justUpdated,
-          entries: obj.listItems!.map((item, idx) => ({
+        let entries = obj.cachedEntries;
+        if (!entries) {
+          entries = obj.listItems!.map((item, idx) => ({
             key: `[${idx}]`,
             value: this.formatPyVal(item),
             isRef: item.kind === 'ref',
             targetObjectId: item.kind === 'ref' ? item.objectId : undefined,
-          })),
-        });
+          }));
+          Object.freeze(entries);
+          obj.cachedEntries = entries;
+        }
+        const typeName = `${obj.kind} (${obj.listItems!.length})`;
+        const cached = obj.cachedSnapshot;
+        if (
+          cached &&
+          cached.entries === entries &&
+          cached.refCount === rc &&
+          cached.justUpdated === obj.justUpdated &&
+          cached.typeName === typeName
+        ) {
+          heapObjects.push(cached);
+        } else {
+          const snap: HeapObjectSnapshot = {
+            id: obj.id,
+            label: obj.label,
+            typeName,
+            kind: obj.kind,
+            isMutable: obj.kind === 'list',
+            refCount: rc,
+            justUpdated: obj.justUpdated,
+            entries,
+          };
+          Object.freeze(snap);
+          obj.cachedSnapshot = snap;
+          heapObjects.push(snap);
+        }
       } else {
-        heapObjects.push({
-          id: obj.id,
-          label: obj.label,
-          typeName: `dict (${obj.dictEntries!.length})`,
-          kind: 'dict',
-          isMutable: true,
-          refCount: rc,
-          justUpdated: obj.justUpdated,
-          entries: obj.dictEntries!.map((e) => ({
+        let entries = obj.cachedEntries;
+        if (!entries) {
+          entries = obj.dictEntries!.map((e) => ({
             key: `'${e.key}'`,
             value: this.formatPyVal(e.value),
             isRef: e.value.kind === 'ref',
             targetObjectId: e.value.kind === 'ref' ? e.value.objectId : undefined,
-          })),
-        });
+          }));
+          Object.freeze(entries);
+          obj.cachedEntries = entries;
+        }
+        const typeName = `dict (${obj.dictEntries!.length})`;
+        const cached = obj.cachedSnapshot;
+        if (
+          cached &&
+          cached.entries === entries &&
+          cached.refCount === rc &&
+          cached.justUpdated === obj.justUpdated &&
+          cached.typeName === typeName
+        ) {
+          heapObjects.push(cached);
+        } else {
+          const snap: HeapObjectSnapshot = {
+            id: obj.id,
+            label: obj.label,
+            typeName,
+            kind: 'dict',
+            isMutable: true,
+            refCount: rc,
+            justUpdated: obj.justUpdated,
+            entries,
+          };
+          Object.freeze(snap);
+          obj.cachedSnapshot = snap;
+          heapObjects.push(snap);
+        }
       }
     }
 
-    const stdoutText = this.stdoutChunks.join('');
+    if (this.stdoutChunks.length !== this.cachedStdoutChunkCount) {
+      if (this.stdoutChunks.length === this.cachedStdoutChunkCount + 1 && this.cachedStdoutChunkCount >= 0) {
+        this.cachedStdoutText += this.stdoutChunks[this.cachedStdoutChunkCount];
+      } else {
+        this.cachedStdoutText = this.stdoutChunks.join('');
+      }
+      this.cachedStdoutLines = Object.freeze(
+        this.cachedStdoutText ? this.cachedStdoutText.split('\n') : []
+      ) as string[];
+      this.cachedStdoutChunkCount = this.stdoutChunks.length;
+    }
+    if (this.diagnostics.length !== this.cachedDiagnosticsLen) {
+      this.cachedDiagnosticsSnapshot = Object.freeze([...this.diagnostics]) as Diagnostic[];
+      this.cachedDiagnosticsLen = this.diagnostics.length;
+    }
     this.frames.push({
       language: 'python',
       mode: 'object-graph',
@@ -1443,9 +1512,9 @@ class PythonTracer {
       heapBlocks: [],
       heapObjects,
       arrows,
-      stdout: stdoutText ? stdoutText.split('\n') : [],
-      stdoutText,
-      diagnostics: [...this.diagnostics],
+      stdout: this.cachedStdoutLines,
+      stdoutText: this.cachedStdoutText,
+      diagnostics: this.cachedDiagnosticsSnapshot,
       newDiagnostics,
       halted,
       haltReason,

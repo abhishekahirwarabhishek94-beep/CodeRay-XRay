@@ -70,7 +70,7 @@ const TABS: { id: LearningTabId; label: { en: string; hi: string }; icon: React.
   { id: 'compare', label: { en: 'Compare & Glossary', hi: 'तुलना और शब्दकोश' }, icon: <GitCompare className="w-3.5 h-3.5" /> },
 ];
 
-export const LearningPanel: React.FC<LearningPanelProps> = ({
+export const LearningPanel: React.FC<LearningPanelProps> = React.memo(({
   code,
   language,
   frames,
@@ -252,4 +252,4 @@ export const LearningPanel: React.FC<LearningPanelProps> = ({
       </div>
     </section>
   );
-};
+});

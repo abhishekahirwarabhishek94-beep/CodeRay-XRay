@@ -19,7 +19,26 @@ interface InsightsAndErrorsViewProps {
 
 type InsightsSubTab = 'all' | 'summary' | 'errors' | 'complexity' | 'tips';
 
-export const InsightsAndErrorsView: React.FC<InsightsAndErrorsViewProps> = ({
+function areInsightsPropsEqual(
+  prev: InsightsAndErrorsViewProps,
+  next: InsightsAndErrorsViewProps
+): boolean {
+  if (
+    prev.code !== next.code ||
+    prev.language !== next.language ||
+    prev.frames !== next.frames ||
+    prev.explanationLang !== next.explanationLang ||
+    prev.aiAssistEnabled !== next.aiAssistEnabled
+  ) {
+    return false;
+  }
+  const prevDiags = prev.currentFrame.diagnostics;
+  const nextDiags = next.currentFrame.diagnostics;
+  if (prevDiags === nextDiags) return true;
+  return prevDiags.length === 0 && nextDiags.length === 0;
+}
+
+export const InsightsAndErrorsView: React.FC<InsightsAndErrorsViewProps> = React.memo(({
   code,
   language,
   frames,
@@ -28,7 +47,10 @@ export const InsightsAndErrorsView: React.FC<InsightsAndErrorsViewProps> = ({
   aiAssistEnabled = false,
 }) => {
   const [subTab, setSubTab] = useState<InsightsSubTab>('all');
-  const hasParseError = currentFrame.diagnostics.some((d) => d.code === 'SYNTAX_ERROR');
+  const hasParseError = useMemo(
+    () => currentFrame.diagnostics.some((d) => d.code === 'SYNTAX_ERROR'),
+    [currentFrame.diagnostics]
+  );
   const summary = useMemo(() => analyzeCodeSummary(code, language, frames), [code, language, frames]);
   const complexity = useMemo(
     () => analyzeComplexity(code, language, hasParseError),
@@ -41,8 +63,8 @@ export const InsightsAndErrorsView: React.FC<InsightsAndErrorsViewProps> = ({
   );
   const isHi = explanationLang === 'hi';
 
-  const definiteTips = tips.filter((t) => t.kind === 'definite-issue');
-  const optionalTips = tips.filter((t) => t.kind === 'optional-improvement');
+  const definiteTips = useMemo(() => tips.filter((t) => t.kind === 'definite-issue'), [tips]);
+  const optionalTips = useMemo(() => tips.filter((t) => t.kind === 'optional-improvement'), [tips]);
 
   const showSummary = subTab === 'all' || subTab === 'summary';
   const showErrors = subTab === 'all' || subTab === 'errors';
@@ -374,4 +396,4 @@ export const InsightsAndErrorsView: React.FC<InsightsAndErrorsViewProps> = ({
       </div>
     </div>
   );
-};
+}, areInsightsPropsEqual);

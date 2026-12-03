@@ -32,7 +32,7 @@ function loadProgress(): StoredProgress {
   }
 }
 
-export const PracticeView: React.FC<PracticeViewProps> = ({
+export const PracticeView: React.FC<PracticeViewProps> = React.memo(({
   code,
   language,
   frames,
@@ -399,4 +399,4 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
       </div>
     </div>
   );
-};
+});

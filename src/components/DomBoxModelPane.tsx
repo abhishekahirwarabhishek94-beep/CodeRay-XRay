@@ -31,7 +31,7 @@ const DEFAULT_METRICS: BoxModelMetrics = {
   boxSizing: 'border-box',
 };
 
-export const DomBoxModelPane: React.FC<DomBoxModelPaneProps> = ({
+export const DomBoxModelPane: React.FC<DomBoxModelPaneProps> = React.memo(({
   code,
   domTree,
   diagnostics = [],
@@ -275,7 +275,7 @@ export const DomBoxModelPane: React.FC<DomBoxModelPaneProps> = ({
       </div>
     </section>
   );
-};
+});
 
 interface DomTreeNodeProps {
   node: DomNodeSnapshot;
