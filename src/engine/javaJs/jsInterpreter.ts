@@ -1141,16 +1141,40 @@ class JsTracer {
 
     const activeEnvs = new Set(this.callStack);
 
-    // Count closure environment references and nested object properties
-    for (const obj of this.heapObjects.values()) {
-      if ((refCounts.get(obj.id) ?? 0) === 0) continue;
-      if (obj.kind === 'array') {
-        for (const it of obj.arrItems ?? []) {
-          if (it.kind === 'ref') refCounts.set(it.objectId, (refCounts.get(it.objectId) ?? 0) + 1);
-        }
-      } else if (obj.kind === 'object') {
-        for (const v of obj.objProps?.values() ?? []) {
-          if (v.kind === 'ref') refCounts.set(v.objectId, (refCounts.get(v.objectId) ?? 0) + 1);
+    const isRetainedClosureEnv = (env: JsEnv | undefined): env is JsEnv =>
+      Boolean(env && env.parent !== null && !activeEnvs.has(env) && env.capturedByClosure);
+
+    // Propagate references through active closures, retained closure scopes, arrays, and objects
+    const visitedHeapContainers = new Set<string>();
+    const visitedClosureEnvs = new Set<string>();
+    let propagated = true;
+    while (propagated) {
+      propagated = false;
+      for (const obj of this.heapObjects.values()) {
+        if ((refCounts.get(obj.id) ?? 0) === 0 || visitedHeapContainers.has(obj.id)) continue;
+        visitedHeapContainers.add(obj.id);
+        propagated = true;
+        if (obj.kind === 'array') {
+          for (const it of obj.arrItems ?? []) {
+            if (it.kind === 'ref') refCounts.set(it.objectId, (refCounts.get(it.objectId) ?? 0) + 1);
+          }
+        } else if (obj.kind === 'object') {
+          for (const v of obj.objProps?.values() ?? []) {
+            if (v.kind === 'ref') refCounts.set(v.objectId, (refCounts.get(v.objectId) ?? 0) + 1);
+          }
+        } else if (obj.kind === 'closure' && obj.closureEnv) {
+          let envCursor: JsEnv | null = obj.closureEnv;
+          while (envCursor && envCursor.parent !== null) {
+            if (isRetainedClosureEnv(envCursor) && !visitedClosureEnvs.has(envCursor.id)) {
+              visitedClosureEnvs.add(envCursor.id);
+              for (const slot of envCursor.vars.values()) {
+                if (slot.value.kind === 'ref') {
+                  refCounts.set(slot.value.objectId, (refCounts.get(slot.value.objectId) ?? 0) + 1);
+                }
+              }
+            }
+            envCursor = envCursor.parent;
+          }
         }
       }
     }
@@ -1160,15 +1184,35 @@ class JsTracer {
       for (const [name, v] of f.vars.entries()) {
         const isRef = v.value.kind === 'ref';
         const targetObj = isRef ? this.heapObjects.get((v.value as { objectId: string }).objectId) : undefined;
-        // If this is a closure whose captured environment has popped off the stack, point arrow to its Closure Scope card!
-        let arrowTargetId = targetObj ? targetObj.id : null;
+        const isClosureObj = targetObj?.kind === 'closure';
+        const closureRetained = isClosureObj && isRetainedClosureEnv(targetObj.closureEnv);
+
+        // Emit an arrow ONLY if a matching Heap card actually exists on the canvas
+        let emitArrow = false;
+        let arrowTargetId: string | null = null;
         let displayType: string = isRef ? targetObj?.kind ?? 'object' : v.value.kind;
-        if (targetObj?.kind === 'closure' && targetObj.closureEnv && !activeEnvs.has(targetObj.closureEnv) && targetObj.closureEnv.capturedByClosure) {
-          arrowTargetId = `jsclosure_${targetObj.closureEnv.id}`;
-          displayType = 'closure fn';
+        let displayValue: string = this.formatVal(v.value);
+
+        if (targetObj) {
+          if (!isClosureObj) {
+            emitArrow = true;
+            arrowTargetId = targetObj.id;
+            displayValue = 'ref →';
+          } else if (closureRetained && targetObj.closureEnv) {
+            emitArrow = true;
+            arrowTargetId = `jsclosure_${targetObj.closureEnv.id}`;
+            displayType = 'closure fn';
+            displayValue = 'ref →';
+          } else {
+            // Top-level hoisted function, non-capturing function expression, or active-frame function:
+            // rendered inline on the stack without a broken/unresolved heap arrow.
+            emitArrow = false;
+            displayType = 'function';
+            displayValue = targetObj.label;
+          }
         }
 
-        if (isRef && arrowTargetId) {
+        if (emitArrow && arrowTargetId) {
           arrows.push({
             id: `jsarr_${v.id}`,
             fromVarId: v.id,
@@ -1190,13 +1234,13 @@ class JsTracer {
           id: v.id,
           name,
           type: v.declKind ? `${v.declKind} · ${displayType}` : displayType,
-          address: isRef ? targetObj?.label ?? scopeLabel : scopeLabel,
-          value: isRef ? 'ref →' : this.formatVal(v.value),
+          address: emitArrow ? targetObj?.label ?? scopeLabel : scopeLabel,
+          value: displayValue,
           rawValue: v.value.kind === 'null' || v.value.kind === 'undefined' ? null : v.value.kind === 'ref' ? v.value.objectId : v.value.value,
           initialized: true,
-          isPointer: isRef,
+          isPointer: emitArrow,
           isReference: false,
-          pointerTargetStatus: isRef ? 'heap' : 'none',
+          pointerTargetStatus: emitArrow ? 'heap' : 'none',
           targetObjectId: arrowTargetId ?? undefined,
           frameId: f.id,
           scopeDepth: 0,
@@ -1214,30 +1258,35 @@ class JsTracer {
       if (rc === 0) continue;
 
       if (obj.kind === 'closure') {
-        // If closure captures a popped lexical scope, render the Closure Scope object on Heap!
-        if (obj.closureEnv && !activeEnvs.has(obj.closureEnv) && obj.closureEnv.capturedByClosure) {
-          const cid = `jsclosure_${obj.closureEnv.id}`;
-          if (!seenClosureEnvs.has(cid)) {
-            seenClosureEnvs.add(cid);
-            heapObjects.push({
-              id: cid,
-              label: `Closure Scope (Retained)`,
-              typeName: `${obj.fnName}() [[Scopes]]`,
-              kind: 'closure',
-              isMutable: true,
-              refCount: rc,
-              justUpdated: Array.from(obj.closureEnv.vars.values()).some((s) => s.justUpdated),
-              entries: Array.from(obj.closureEnv.vars.entries()).map(([k, slot]) => ({
-                key: k,
-                value: this.formatVal(slot.value),
-                isRef: slot.value.kind === 'ref',
-                targetObjectId: slot.value.kind === 'ref' ? slot.value.objectId : undefined,
-              })),
-            });
+        // Render popped lexical closure scopes (including nested ancestor scopes captured by outer closures)
+        let envCursor: JsEnv | null = obj.closureEnv ?? null;
+        while (envCursor && envCursor.parent !== null) {
+          if (isRetainedClosureEnv(envCursor)) {
+            const cid = `jsclosure_${envCursor.id}`;
+            if (!seenClosureEnvs.has(cid)) {
+              seenClosureEnvs.add(cid);
+              const envOwnerLabel =
+                envCursor === obj.closureEnv
+                  ? `${obj.fnName}() [[Scopes]]`
+                  : `${envCursor.name} [[Scopes]]`;
+              heapObjects.push({
+                id: cid,
+                label: `Closure Scope (Retained)`,
+                typeName: envOwnerLabel,
+                kind: 'closure',
+                isMutable: true,
+                refCount: envCursor === obj.closureEnv ? rc : 1,
+                justUpdated: Array.from(envCursor.vars.values()).some((s) => s.justUpdated),
+                entries: Array.from(envCursor.vars.entries()).map(([k, slot]) => ({
+                  key: k,
+                  value: this.formatVal(slot.value),
+                  isRef: slot.value.kind === 'ref',
+                  targetObjectId: slot.value.kind === 'ref' ? slot.value.objectId : undefined,
+                })),
+              });
+            }
           }
-        } else if (obj.closureEnv?.parent === null) {
-          // Top-level hoisted functions: only show on Heap if explicitly referenced beyond their own binding or skip clutter
-          continue;
+          envCursor = envCursor.parent;
         }
         continue;
       }
