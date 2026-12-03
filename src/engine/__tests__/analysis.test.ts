@@ -13,8 +13,10 @@ import {
 } from '../analysis/codeInsights';
 import { explainDiagnostics } from '../analysis/errorExplainer';
 import {
+  analyzePredictionMistake,
   CODE_GLOSSARY,
   compareCodeSnippets,
+  detectRelevantGlossaryTerms,
   generateLearningQuestions,
   getDefaultComparePair,
 } from '../analysis/learningGenerator';
@@ -34,7 +36,7 @@ describe('CodeRay X-Ray Educational Analysis & Engine Additions', () => {
     expect(lastErr.diagnostics[0].message).toContain('tuple');
   });
 
-  it('produces English and Hindi line-by-line explanations and beginner analogies', () => {
+  it('produces English and Hindi line-by-line explanations, beginner analogies, and unsupported notices', () => {
     const cppCfg = getLanguageConfig('cpp');
     const code = cppCfg.presets[0].code;
     const lines = explainCodeLines(code, 'cpp');
@@ -93,8 +95,8 @@ for i in range(3):
     expect(hpEntry?.memoryInfo).toContain('ALLOCATED: 99');
   });
 
-  it('analyzes complexity, concepts, learning path, summary, and quality tips', () => {
-    const nestedLoopCode = `
+  it('classifies complexity accurately as exact, approximate, or unknown', () => {
+    const exactCode = `
 int main() {
     for (int i = 0; i < 3; i++) {
         for (int j = 0; j < 2; j++) {
@@ -104,45 +106,79 @@ int main() {
     return 0;
 }
 `;
-    const complexity = analyzeComplexity(nestedLoopCode, 'cpp');
-    expect(complexity.loopCount).toBe(2);
-    expect(complexity.maxLoopDepth).toBe(2);
-    expect(complexity.timeComplexity).toBe('O(n²)');
+    const exact = analyzeComplexity(exactCode, 'cpp', false);
+    expect(exact.loopCount).toBe(2);
+    expect(exact.maxLoopDepth).toBe(2);
+    expect(exact.timeComplexity).toBe('O(n²)');
+    expect(exact.confidence).toBe('exact');
 
-    const concepts = detectConcepts(nestedLoopCode, 'cpp');
-    expect(concepts.some((c) => c.id === 'loops')).toBe(true);
-    const path = buildMiniLearningPath(concepts);
-    expect(path.some((p) => p.status === 'recommended-next')).toBe(true);
+    const approxWhile = analyzeComplexity(`x = 5\nwhile x > 0:\n    x -= 1`, 'python', false);
+    expect(approxWhile.confidence).toBe('approximate');
 
-    const trace = getLanguageConfig('cpp').trace(nestedLoopCode);
-    const summary = analyzeCodeSummary(nestedLoopCode, 'cpp', trace.frames);
-    expect(summary.outputs.length).toBeGreaterThan(0);
+    const unknownParseErr = analyzeComplexity(`int main( {`, 'cpp', true);
+    expect(unknownParseErr.confidence).toBe('unknown');
+    expect(unknownParseErr.timeComplexity).toBe('Unknown');
 
-    const leakCode = `int main() { int* p = new int(5); delete p; return 0; }`;
-    const tips = generateQualityTips(leakCode, 'cpp');
-    expect(tips.some((t) => t.id === 'cpp-null-after-free')).toBe(true);
+    const unknownUnsupported = analyzeComplexity(`switch(x) { case 1: break; }`, 'cpp', false);
+    expect(unknownUnsupported.confidence).toBe('unknown');
   });
 
-  it('explains diagnostics in EN/HI and generates quizzes, glossary, and code comparisons', () => {
+  it('detects concepts accurately without false claims, builds learning path, summary, and separates definite vs optional quality tips', () => {
+    const simpleCpp = `int x = 10;\nint y = x + 5;`;
+    const simpleConcepts = detectConcepts(simpleCpp, 'cpp');
+    expect(simpleConcepts.some((c) => c.id === 'variables')).toBe(true);
+    expect(simpleConcepts.some((c) => c.id === 'functions')).toBe(false);
+    expect(simpleConcepts.some((c) => c.id === 'loops')).toBe(false);
+
+    const path = buildMiniLearningPath(simpleConcepts, ['conditionals']);
+    expect(path.find((p) => p.id === 'conditionals')?.status).toBe('completed-in-code');
+    expect(path.some((p) => p.status === 'recommended-next')).toBe(true);
+
+    const leakCfg = getLanguageConfig('cpp');
+    const leakCode = leakCfg.presets.find((p) => p.id === 'cpp-memory-leak')!.code;
+    const leakTrace = leakCfg.trace(leakCode);
+    const summary = analyzeCodeSummary(leakCode, 'cpp', leakTrace.frames);
+    expect(summary.conceptsUsed.length).toBeGreaterThan(0);
+
+    const tips = generateQualityTips(leakCode, 'cpp', leakTrace.frames);
+    expect(tips.some((t) => t.kind === 'definite-issue')).toBe(true);
+    expect(tips.some((t) => t.kind === 'optional-improvement')).toBe(true);
+  });
+
+  it('explains diagnostics & unsupported constructs, generates leveled quizzes, checks predictions, filters glossary, and flags unverified comparisons', () => {
     const cfg = getLanguageConfig('cpp');
     const faultTrace = cfg.trace(`int main() { int* p = nullptr; *p = 5; return 0; }`);
     const last = faultTrace.frames[faultTrace.frames.length - 1];
-    const explained = explainDiagnostics(last.diagnostics, '', 'cpp');
-    expect(explained).toHaveLength(1);
-    expect(explained[0].category).toBe('runtime');
-    expect(explained[0].howToFix.hi.length).toBeGreaterThan(0);
+    const explained = explainDiagnostics(last.diagnostics, `try { int x = 1; }`, 'cpp');
+    expect(explained.some((e) => e.category === 'runtime')).toBe(true);
+    expect(explained.some((e) => e.category === 'unsupported')).toBe(true);
 
     const pyCfg = getLanguageConfig('python');
     const pyTrace = pyCfg.trace(pyCfg.presets[0].code);
     const questions = generateLearningQuestions(pyCfg.presets[0].code, 'python', pyTrace.frames);
-    expect(questions.some((q) => q.kind === 'predict-output')).toBe(true);
-    expect(questions.some((q) => q.kind === 'mcq')).toBe(true);
+    expect(questions.some((q) => q.difficulty === 'Beginner')).toBe(true);
+    expect(questions.some((q) => q.difficulty === 'Intermediate')).toBe(true);
+    expect(questions.some((q) => q.difficulty === 'Advanced')).toBe(true);
+    for (const q of questions) {
+      expect(q.hints.length).toBeGreaterThanOrEqual(2);
+    }
+
+    const mistake = analyzePredictionMistake('wrong', pyTrace.frames[pyTrace.frames.length - 1].stdoutText, pyTrace.frames, 'python');
+    expect(mistake.en.length).toBeGreaterThan(0);
+    expect(mistake.hi.length).toBeGreaterThan(0);
+
+    const relevantGlossary = detectRelevantGlossaryTerms(pyCfg.presets[0].code, 'python');
+    expect(relevantGlossary.some((g) => g.term === 'Array / List')).toBe(true);
+    expect(CODE_GLOSSARY.length).toBeGreaterThanOrEqual(15);
 
     const pair = getDefaultComparePair('python');
-    const cmp = compareCodeSnippets(pair.codeA, pair.codeB, 'python', pyCfg.trace);
-    expect(cmp.changedLines.some((l) => l.status === 'modified')).toBe(true);
-    expect(cmp.outputA).not.toBe(cmp.outputB);
+    const cmpOk = compareCodeSnippets(pair.codeA, pair.codeB, 'python', pyCfg.trace);
+    expect(cmpOk.canVerifyBehavior).toBe(true);
+    expect(cmpOk.logicDiff.en.length).toBeGreaterThan(0);
+    expect(cmpOk.efficiencyNote.en.length).toBeGreaterThan(0);
 
-    expect(CODE_GLOSSARY.length).toBeGreaterThanOrEqual(8);
+    const cmpBroken = compareCodeSnippets(`a = [x for x in range(3)]`, pair.codeB, 'python', pyCfg.trace);
+    expect(cmpBroken.canVerifyBehavior).toBe(false);
+    expect(cmpBroken.verificationNotice).toBeDefined();
   });
 });

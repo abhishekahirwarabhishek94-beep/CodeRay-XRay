@@ -2,13 +2,69 @@ import {
   ComparisonResult,
   GlossaryEntry,
   LanguageId,
+  LocalizedText,
   QuizQuestion,
   VisualizerFrame,
   VisualizerTraceResult,
 } from '../types';
-import { detectConcepts } from './codeInsights';
+import { analyzeComplexity, detectConcepts } from './codeInsights';
+import { explainCodeLines } from './lineExplainer';
 
 export const CODE_GLOSSARY: GlossaryEntry[] = [
+  {
+    term: 'Variable',
+    category: 'Fundamentals',
+    shortDef: {
+      en: 'A named container in memory that stores a value such as a number, text, or reference.',
+      hi: 'मेमोरी में एक नाम वाला स्थान जो संख्या, टेक्स्ट या रेफरेंस को संभालकर रखता है।',
+    },
+    example: 'int x = 10; // or x = 10 in Python',
+    languages: ['cpp', 'python', 'java', 'javascript'],
+    matchPattern: '(=|\\bint\\b|\\blet\\b|\\bconst\\b|\\bvar\\b)',
+  },
+  {
+    term: 'Array / List',
+    category: 'Data Structures',
+    shortDef: {
+      en: 'An ordered collection of elements stored at consecutive indices (0, 1, 2...).',
+      hi: 'क्रम से रखे गए मानों का समूह जिन्हें इंडेक्स (0, 1, 2...) से पढ़ा जाता है।',
+    },
+    example: 'int arr[3] = {10, 20, 30}; // or [10, 20, 30]',
+    languages: ['cpp', 'python', 'java', 'javascript'],
+    matchPattern: '(\\[|\\bnew\\s+\\w+\\[)',
+  },
+  {
+    term: 'Loop',
+    category: 'Control Flow',
+    shortDef: {
+      en: 'A control structure (for / while) that repeats a block of code while a condition remains true.',
+      hi: 'एक नियंत्रण संरचना (for / while) जो शर्त सही रहने तक कोड को बार-बार चलाती है।',
+    },
+    example: 'for (int i = 0; i < 3; i++) { ... }',
+    languages: ['cpp', 'python', 'java', 'javascript'],
+    matchPattern: '\\b(for|while)\\b',
+  },
+  {
+    term: 'Function',
+    category: 'Modularity',
+    shortDef: {
+      en: 'A reusable named block of code that gets its own Stack Frame when invoked.',
+      hi: 'दोबारा इस्तेमाल होने वाला कोड ब्लॉक जिसे कॉल करने पर अपना अलग Stack Frame मिलता है।',
+    },
+    example: 'def add(a, b): return a + b',
+    languages: ['cpp', 'python', 'java', 'javascript'],
+    matchPattern: '\\b(def|function|void|int\\s+main|static)\\b',
+  },
+  {
+    term: 'Recursion',
+    category: 'Control Flow',
+    shortDef: {
+      en: 'A technique where a function calls itself with a smaller input until hitting a base case.',
+      hi: 'जब कोई फ़ंक्शन छोटे इनपुट के साथ खुद को बार-बार कॉल करे जब तक बेस केस न आ जाए।',
+    },
+    example: 'def fact(n): return 1 if n<=1 else n*fact(n-1)',
+    languages: ['cpp', 'python', 'java', 'javascript'],
+  },
   {
     term: 'Stack Memory',
     category: 'Memory',
@@ -18,6 +74,7 @@ export const CODE_GLOSSARY: GlossaryEntry[] = [
     },
     example: 'int x = 10;',
     languages: ['cpp', 'python', 'java', 'javascript'],
+    matchPattern: '.',
   },
   {
     term: 'Heap Memory',
@@ -28,6 +85,7 @@ export const CODE_GLOSSARY: GlossaryEntry[] = [
     },
     example: 'int* p = new int(42);',
     languages: ['cpp', 'python', 'java', 'javascript'],
+    matchPattern: '(\\bnew\\s+|\\bmalloc\\b|\\bcalloc\\b|\\[|\\{)',
   },
   {
     term: 'Pointer (*)',
@@ -38,6 +96,7 @@ export const CODE_GLOSSARY: GlossaryEntry[] = [
     },
     example: 'int* p = &x; *p = 25;',
     languages: ['cpp'],
+    matchPattern: '(\\*|&|nullptr|NULL)',
   },
   {
     term: 'Reference (&)',
@@ -48,6 +107,29 @@ export const CODE_GLOSSARY: GlossaryEntry[] = [
     },
     example: 'int& ref = x; // or b = a in Python',
     languages: ['cpp', 'python', 'java', 'javascript'],
+    matchPattern: '(&|\\bnew\\s+|=\\s*[a-zA-Z_])',
+  },
+  {
+    term: 'Object',
+    category: 'Heap Data',
+    shortDef: {
+      en: 'A structured Heap entity holding fields, properties, or key-value/indexed data.',
+      hi: 'Heap में बना एक डेटा ढाँचा जिसमें गुण (fields/properties) या मान सुरक्षित रहते हैं।',
+    },
+    example: 'const user = { name: "Grace", score: 80 };',
+    languages: ['python', 'java', 'javascript'],
+    matchPattern: '(\\{|\\bnew\\s+|\\bdict\\b)',
+  },
+  {
+    term: 'Class',
+    category: 'OOP',
+    shortDef: {
+      en: 'A blueprint defining fields and methods used to construct object instances on the Heap.',
+      hi: 'ऑब्जेक्ट बनाने का खाका (Blueprint) जिसमें फ़ील्ड्स और मेथड्स परिभाषित होते हैं।',
+    },
+    example: 'class Box { int value; }',
+    languages: ['java'],
+    matchPattern: '\\bclass\\b',
   },
   {
     term: 'Memory Leak',
@@ -58,6 +140,7 @@ export const CODE_GLOSSARY: GlossaryEntry[] = [
     },
     example: 'int* p = new int(5); p = nullptr;',
     languages: ['cpp'],
+    matchPattern: '(\\bnew\\s+|\\bmalloc\\b)',
   },
   {
     term: 'Dangling Pointer',
@@ -68,16 +151,7 @@ export const CODE_GLOSSARY: GlossaryEntry[] = [
     },
     example: 'delete p; // p is dangling until p = nullptr;',
     languages: ['cpp'],
-  },
-  {
-    term: 'Function & Recursion',
-    category: 'Control Flow',
-    shortDef: {
-      en: 'A reusable block of code. Recursion happens when a function calls itself toward a base case.',
-      hi: 'दोबारा इस्तेमाल होने वाला कोड ब्लॉक। जब फ़ंक्शन खुद को कॉल करे तो उसे Recursion कहते हैं।',
-    },
-    example: 'def fact(n): return 1 if n<=1 else n*fact(n-1)',
-    languages: ['cpp', 'python', 'java', 'javascript'],
+    matchPattern: '(\\bdelete\\b|\\bfree\\s*\\()',
   },
   {
     term: 'Closure',
@@ -88,6 +162,7 @@ export const CODE_GLOSSARY: GlossaryEntry[] = [
     },
     example: 'return function inc() { count++; }',
     languages: ['javascript'],
+    matchPattern: 'return\\s+function',
   },
   {
     term: 'String Pool',
@@ -98,18 +173,42 @@ export const CODE_GLOSSARY: GlossaryEntry[] = [
     },
     example: 'String s1 = "Hi"; String s2 = "Hi";',
     languages: ['java'],
+    matchPattern: '\\bString\\b',
   },
   {
-    term: 'DOM & Box Model',
+    term: 'DOM',
     category: 'HTML / CSS',
     shortDef: {
-      en: 'The browser element tree (DOM) where every box has Content, Padding, Border, and Margin layers.',
-      hi: 'ब्राउज़र का एलिमेंट ट्री (DOM) जहाँ हर बॉक्स में Content, Padding, Border और Margin होता है।',
+      en: 'Document Object Model — the browser tree of HTML elements built from markup.',
+      hi: 'Document Object Model — HTML टैग्स से बनने वाला ब्राउज़र का एलिमेंट ट्री।',
+    },
+    example: '<section class="deck"><article>Card</article></section>',
+    languages: ['htmlcss'],
+    matchPattern: '<[a-zA-Z]',
+  },
+  {
+    term: 'CSS Box Model',
+    category: 'HTML / CSS',
+    shortDef: {
+      en: 'Every rendered element box consists of Content, Padding, Border, and Margin layers.',
+      hi: 'ब्राउज़र में हर एलिमेंट Content, Padding, Border और Margin की चार परतों से बनता है।',
     },
     example: 'padding: 16px; border: 2px solid #38BDF8;',
     languages: ['htmlcss'],
+    matchPattern: '(margin|padding|border|style)',
   },
 ];
+
+export function detectRelevantGlossaryTerms(source: string, language: LanguageId): GlossaryEntry[] {
+  const concepts = detectConcepts(source, language);
+  const hasRecursion = concepts.some((c) => c.id === 'recursion');
+  return CODE_GLOSSARY.filter((entry) => {
+    if (!entry.languages.includes(language)) return false;
+    if (entry.term === 'Recursion') return hasRecursion;
+    if (!entry.matchPattern) return false;
+    return new RegExp(entry.matchPattern).test(source);
+  });
+}
 
 export function generateLearningQuestions(
   source: string,
@@ -121,83 +220,132 @@ export function generateLearningQuestions(
   const lastFrame = frames[frames.length - 1];
   const actualOut = lastFrame?.stdoutText.trim() ?? '';
 
-  // 1. Dynamic Predict-the-Output question if the program produces stdout
+  // 1. Beginner Concept Question
+  questions.push({
+    id: 'q-beginner-stack',
+    kind: 'concept',
+    difficulty: 'Beginner',
+    prompt: {
+      en:
+        language === 'htmlcss'
+          ? 'In HTML & CSS, which layer creates empty space OUTSIDE an element’s border?'
+          : 'Where are local variables and active function calls stored during program execution?',
+      hi:
+        language === 'htmlcss'
+          ? 'HTML और CSS में कौन सी परत बॉर्डर के बाहर खाली जगह बनाती है?'
+          : 'प्रोग्राम चलते समय लोकल वेरिएबल और सक्रिय फ़ंक्शन कॉल कहाँ स्टोर होते हैं?',
+    },
+    options:
+      language === 'htmlcss'
+        ? ['Margin', 'Padding', 'Content', 'Display']
+        : ['Stack / Call Stack Frame', 'CSS Stylesheet', 'Hard Drive Sector', 'Browser Cookie'],
+    correctAnswer: language === 'htmlcss' ? 'Margin' : 'Stack / Call Stack Frame',
+    hints: [
+      {
+        en: language === 'htmlcss' ? 'Look at the outermost amber ring in the Box Model diagram.' : 'Check the left column of the Memory X-Ray canvas.',
+        hi: language === 'htmlcss' ? 'Box Model डायग्राम में सबसे बाहरी एम्बर (amber) परत देखें।' : 'Memory X-Ray कैनवास के बाएँ कॉलम को देखें।',
+      },
+      {
+        en: language === 'htmlcss' ? 'Order from inside out: Content -> Padding -> Border -> Margin.' : 'Local frames follow LIFO order on the Stack.',
+        hi: language === 'htmlcss' ? 'अंदर से बाहर क्रम: Content -> Padding -> Border -> Margin।' : 'लोकल फ़्रेम Stack पर LIFO क्रम में बनते-हटते हैं।',
+      },
+    ],
+    explanation: {
+      en:
+        language === 'htmlcss'
+          ? 'Margin sits outside the border and separates neighboring elements.'
+          : 'Each function call pushes a Stack Frame holding its local variables and parameters.',
+      hi:
+        language === 'htmlcss'
+          ? 'Margin बॉर्डर के बाहर रहता है और दो एलिमेंट्स के बीच दूरी बनाता है।'
+          : 'हर फ़ंक्शन कॉल अपना Stack Frame जोड़ता है जिसमें उसके लोकल वेरिएबल रहते हैं।',
+    },
+  });
+
+  // 2. Dynamic Predict-the-Output question (Intermediate)
   if (language !== 'htmlcss' && actualOut) {
     const firstLine = actualOut.split('\n')[0].trim();
     questions.push({
       id: 'q-predict-output',
       kind: 'predict-output',
+      difficulty: 'Intermediate',
       prompt: {
-        en: `What will be the exact output of this ${language.toUpperCase()} program?`,
-        hi: `इस ${language.toUpperCase()} प्रोग्राम का आउटपुट क्या होगा?`,
+        en: `Trace the code carefully: what will be printed to Standard Output?`,
+        hi: `कोड को ध्यान से ट्रेस करें: Standard Output में क्या प्रिंट होगा?`,
       },
       correctAnswer: actualOut,
-      hint: {
-        en: `Trace line by line up to the print/output statement. First line starts with "${firstLine.slice(0, 12)}...".`,
-        hi: `प्रिंट स्टेटमेंट तक लाइन-दर-लाइन मान देखें। पहली लाइन "${firstLine.slice(0, 12)}..." से शुरू होती है।`,
-      },
+      hints: [
+        {
+          en: `Watch Variable Watch step-by-step. Output starts with "${firstLine.slice(0, 12)}...".`,
+          hi: `Variable Watch को स्टेप-दर-स्टेप देखें। आउटपुट "${firstLine.slice(0, 12)}..." से शुरू होता है।`,
+        },
+        {
+          en: `Count ${actualOut.split('\n').length} line(s) of printed output in total.`,
+          hi: `कुल ${actualOut.split('\n').length} लाइन का आउटपुट प्रिंट होगा।`,
+        },
+      ],
       explanation: {
-        en: `Running the Dry Run tracer produces:\n${actualOut}`,
+        en: `Executing the Dry Run tracer yields:\n${actualOut}`,
         hi: `Dry Run चलाने पर वास्तविक आउटपुट यह मिलता है:\n${actualOut}`,
       },
     });
   }
 
-  // 2. Concept-driven MCQ questions
+  // 3. Language-specific Intermediate / Advanced MCQ
   if (language === 'cpp') {
-    if (/\b(delete|free)\b/.test(source)) {
-      questions.push({
-        id: 'q-cpp-dangling',
-        kind: 'mcq',
-        prompt: {
-          en: 'After calling `delete ptr;` (or `free(ptr)`), what value does `ptr` hold before you reassign it?',
-          hi: '`delete ptr;` (या `free(ptr)`) चलाने के तुरंत बाद `ptr` में क्या रहता है?',
+    const hasFree = /\b(delete|free)\b/.test(source);
+    questions.push({
+      id: 'q-cpp-mem',
+      kind: 'mcq',
+      difficulty: hasFree ? 'Advanced' : 'Intermediate',
+      prompt: {
+        en: hasFree
+          ? 'After calling `delete ptr;` (or `free(ptr)`), what value does `ptr` hold before you reassign it?'
+          : 'In C/C++, what does the `&` operator return when placed before a variable like `&x`?',
+        hi: hasFree
+          ? '`delete ptr;` (या `free(ptr)`) चलाने के तुरंत बाद `ptr` में क्या रहता है?'
+          : 'C/C++ में `&x` लिखने पर `&` ऑपरेटर क्या देता है?',
+      },
+      options: hasFree
+        ? [
+            'It automatically becomes nullptr',
+            'It still holds the old freed Heap address (Dangling Pointer)',
+            'The Stack variable ptr is deleted from memory',
+            'It resets to 0x0',
+          ]
+        : [
+            'The value stored inside x',
+            'The hexadecimal memory address of x',
+            'A copy of x on the Heap',
+            'The size of x in bytes',
+          ],
+      correctAnswer: hasFree
+        ? 'It still holds the old freed Heap address (Dangling Pointer)'
+        : 'The hexadecimal memory address of x',
+      hints: [
+        {
+          en: hasFree ? 'Inspect `ptr` right after the delete/free step.' : 'Inspect `p` right after `int* p = &x;`.',
+          hi: hasFree ? 'delete/free वाले स्टेप के तुरंत बाद `ptr` का मान देखें।' : '`int* p = &x;` के बाद `p` के अंदर का मान देखें।',
         },
-        options: [
-          'It automatically becomes nullptr',
-          'It still holds the old freed Heap address (Dangling Pointer)',
-          'The Stack variable ptr is deleted from memory',
-          'It resets to 0x0',
-        ],
-        correctAnswer: 'It still holds the old freed Heap address (Dangling Pointer)',
-        hint: {
-          en: 'Check the value inside `ptr` right on the `delete` step in the Memory X-Ray.',
-          hi: 'Memory X-Ray में `delete` वाले स्टेप पर `ptr` के अंदर का पता देखें।',
+        {
+          en: hasFree ? 'Freeing Heap memory does not clear Stack pointer variables.' : 'Pointers store 0x7ffee... hex addresses.',
+          hi: hasFree ? 'Heap मुक्त करने से Stack पॉइंटर अपने आप nullptr नहीं होता।' : 'पॉइंटर 0x7ffee... जैसा हेक्स पता रखता है।',
         },
-        explanation: {
-          en: '`delete`/`free()` releases the Heap block, NOT the Stack variable holding its address. Always set `ptr = nullptr;` afterward.',
-          hi: '`delete`/`free()` सिर्फ Heap की जगह खाली करता है, पॉइंटर में लिखा पुराना पता नहीं मिटाता। इसलिए बाद में `ptr = nullptr;` ज़रूर लिखें।',
-        },
-      });
-    } else {
-      questions.push({
-        id: 'q-cpp-ptr',
-        kind: 'mcq',
-        prompt: {
-          en: 'In C/C++, what does the `&` operator return when placed before a variable like `&x`?',
-          hi: 'C/C++ में `&x` लिखने पर `&` ऑपरेटर क्या देता है?',
-        },
-        options: [
-          'The value stored inside x',
-          'The hexadecimal memory address of x',
-          'A copy of x on the Heap',
-          'The size of x in bytes',
-        ],
-        correctAnswer: 'The hexadecimal memory address of x',
-        hint: {
-          en: 'Notice what `int* p = &x;` stores in `p` in the Stack Memory column.',
-          hi: 'Stack Memory में देखें कि `int* p = &x;` चलने पर `p` के अंदर क्या स्टोर होता है।',
-        },
-        explanation: {
-          en: '`&x` is the address-of operator: it returns the memory address of `x` so a pointer can point to it.',
-          hi: '`&x` वेरिएबल `x` का मेमोरी पता (Address) लौटाता है ताकि पॉइंटर उसकी ओर इशारा कर सके।',
-        },
-      });
-    }
+      ],
+      explanation: {
+        en: hasFree
+          ? '`delete`/`free()` releases the Heap block, NOT the Stack variable holding its address. Always set `ptr = nullptr;` afterward.'
+          : '`&x` is the address-of operator: it returns the memory address of `x` so a pointer can point to it.',
+        hi: hasFree
+          ? '`delete`/`free()` सिर्फ Heap की जगह खाली करता है, पॉइंटर में लिखा पुराना पता नहीं मिटाता। इसलिए बाद में `ptr = nullptr;` लिखें।'
+          : '`&x` वेरिएबल `x` का मेमोरी पता (Address) लौटाता है।',
+      },
+    });
   } else if (language === 'python') {
     questions.push({
       id: 'q-py-alias',
       kind: 'mcq',
+      difficulty: 'Intermediate',
       prompt: {
         en: 'If `a = [1, 2]` and `b = a`, what happens when you run `b.append(3)`?',
         hi: 'यदि `a = [1, 2]` और `b = a` है, तो `b.append(3)` चलाने पर क्या होगा?',
@@ -209,19 +357,26 @@ export function generateLearningQuestions(
         'a becomes None',
       ],
       correctAnswer: 'Both a and b point to the same Heap list [1, 2, 3]',
-      hint: {
-        en: 'Look at the SVG arrows from `a` and `b` in the Object Heap.',
-        hi: 'Object Heap में `a` और `b` से निकलने वाले तीर (arrows) देखें।',
-      },
+      hints: [
+        {
+          en: 'Look at the SVG arrows from `a` and `b` in the Object Heap.',
+          hi: 'Object Heap में `a` और `b` से निकलने वाले तीर (arrows) देखें।',
+        },
+        {
+          en: 'Lists are mutable; `b = a` copies the object reference, not the elements.',
+          hi: 'लिस्ट Mutable है; `b = a` से रेफरेंस कॉपी होता है, नई लिस्ट नहीं बनती।',
+        },
+      ],
       explanation: {
-        en: 'Lists are mutable Heap objects. `b = a` copies the reference, not the list itself. Use `a.copy()` for an independent list.',
-        hi: 'लिस्ट एक Mutable Heap ऑब्जेक्ट है। `b = a` नया ऑब्जेक्ट नहीं बनाता, सिर्फ रेफरेंस साझा करता है।',
+        en: 'Lists are mutable Heap objects. `b = a` shares the reference; `a.copy()` creates a separate list.',
+        hi: 'लिस्ट Mutable Heap ऑब्जेक्ट है। `b = a` रेफरेंस साझा करता है; अलग कॉपी के लिए `a.copy()` इस्तेमाल करें।',
       },
     });
   } else if (language === 'java') {
     questions.push({
       id: 'q-java-ref',
       kind: 'mcq',
+      difficulty: 'Advanced',
       prompt: {
         en: 'In Java, how do `==` and `.equals()` differ for `String` objects?',
         hi: 'Java में `String` ऑब्जेक्ट्स के लिए `==` और `.equals()` में क्या अंतर है?',
@@ -233,12 +388,18 @@ export function generateLearningQuestions(
         'Neither works on String objects',
       ],
       correctAnswer: '`==` compares Heap references; `.equals()` compares character contents',
-      hint: {
-        en: 'Think about String Pool literals vs `new String(...)` on the JVM Heap.',
-        hi: 'String Pool और `new String(...)` से बने दो अलग Heap ऑब्जेक्ट्स के बारे में सोचें।',
-      },
+      hints: [
+        {
+          en: 'Compare String Pool literals vs `new String(...)` on the JVM Heap.',
+          hi: 'String Pool और `new String(...)` से बने दो अलग Heap ऑब्जेक्ट्स देखें।',
+        },
+        {
+          en: '`==` checks reference identity (`@0x410 == @0x420`).',
+          hi: '`==` दो रेफरेंस पतों की तुलना करता है।',
+        },
+      ],
       explanation: {
-        en: '`==` checks whether two reference variables point to the exact same Heap object; `.equals()` checks the text inside.',
+        en: '`==` checks whether two reference variables point to the same Heap object; `.equals()` compares the text inside.',
         hi: '`==` जांचता है कि दोनों रेफरेंस एक ही Heap ऑब्जेक्ट पर हैं या नहीं, जबकि `.equals()` अंदर के अक्षरों की तुलना करता है।',
       },
     });
@@ -246,6 +407,7 @@ export function generateLearningQuestions(
     questions.push({
       id: 'q-js-closure',
       kind: 'mcq',
+      difficulty: 'Advanced',
       prompt: {
         en: 'Where do variables captured by a JavaScript closure live after the outer function returns?',
         hi: 'बाहरी फ़ंक्शन के return होने के बाद JavaScript closure के वेरिएबल कहाँ रहते हैं?',
@@ -257,29 +419,42 @@ export function generateLearningQuestions(
         'They turn into undefined',
       ],
       correctAnswer: 'They are preserved inside a Closure Scope on the Heap',
-      hint: {
-        en: 'Watch what happens to `count` when `makeCounter()` pops off the Call Stack.',
-        hi: 'देखें जब `makeCounter()` Call Stack से हटता है तब `count` कहाँ दिखता है।',
-      },
+      hints: [
+        {
+          en: 'Watch `count` when `makeCounter()` pops off the Call Stack.',
+          hi: 'देखें जब `makeCounter()` Call Stack से हटता है तब `count` कहाँ रहता है।',
+        },
+        {
+          en: 'Returned inner functions keep a link to their Heap Closure Scope.',
+          hi: 'लौटाया गया फ़ंक्शन Heap पर बने Closure Scope से जुड़ा रहता है।',
+        },
+      ],
       explanation: {
-        en: 'JavaScript retains captured outer bindings on the Heap so the returned inner function can continue reading and updating them.',
-        hi: 'JavaScript पकड़े गए वेरिएबल्स को Heap पर सुरक्षित रखता है ताकि लौटाया गया फ़ंक्शन उन्हें बाद में भी बदल सके।',
+        en: 'JavaScript preserves captured outer bindings on the Heap so the inner function can keep updating them.',
+        hi: 'JavaScript पकड़े गए वेरिएबल्स को Heap पर सुरक्षित रखता है ताकि अंदर का फ़ंक्शन उन्हें बाद में भी बदल सके।',
       },
     });
   } else {
     questions.push({
       id: 'q-html-box',
       kind: 'mcq',
+      difficulty: 'Intermediate',
       prompt: {
         en: 'Which CSS Box Model layer sits directly OUTSIDE the Content and INSIDE the Border?',
         hi: 'CSS Box Model में कौन सी परत Content के ठीक बाहर और Border के अंदर होती है?',
       },
       options: ['Margin', 'Padding', 'Outline', 'Position'],
       correctAnswer: 'Padding',
-      hint: {
-        en: 'Check the green layer in the CSS Box Model Inspector diagram.',
-        hi: 'CSS Box Model डायग्राम में हरी (green) परत देखें।',
-      },
+      hints: [
+        {
+          en: 'Check the green layer in the CSS Box Model Inspector diagram.',
+          hi: 'CSS Box Model डायग्राम में हरी (green) परत देखें।',
+        },
+        {
+          en: 'Padding cushions the content inside the border.',
+          hi: 'Padding बॉर्डर के अंदर कंटेंट के चारों ओर जगह बनाता है।',
+        },
+      ],
       explanation: {
         en: 'From inside out, the CSS Box Model layers are: Content → Padding → Border → Margin.',
         hi: 'अंदर से बाहर की ओर क्रम है: Content → Padding → Border → Margin।',
@@ -287,30 +462,37 @@ export function generateLearningQuestions(
     });
   }
 
-  // 3. Mini Coding Challenge tailored to current concepts
+  // 4. Mini Coding Challenge (Advanced)
   const topConcept = concepts[0]?.name ?? 'Variables';
   questions.push({
     id: 'q-challenge',
     kind: 'challenge',
+    difficulty: 'Advanced',
     prompt: {
       en:
         language === 'cpp'
-          ? 'Mini Challenge: Try modifying the editor to allocate an `int` on the Heap, double its value via `*p`, print it, and free it cleanly with `0` leaks!'
+          ? 'Mini Challenge: Allocate an `int` on the Heap, double its value via `*p`, print it, and free it cleanly with `0` leaks!'
           : language === 'htmlcss'
-            ? 'Mini Challenge: Add `padding: 24px;` and `margin: 16px;` to a card in the editor and click it in the DOM Tree to verify the updated Box Model numbers.'
-            : `Mini Challenge (${topConcept}): Modify one input value in the editor, predict the new output in Output Predictor, and verify via Dry Run!`,
+            ? 'Mini Challenge: Add `padding: 24px;` and `margin: 16px;` to a card in the editor and inspect it in the DOM Tree.'
+            : `Mini Challenge (${topConcept}): Modify one input value in the editor, lock your guess in Output Predictor, and verify via Dry Run!`,
       hi:
         language === 'cpp'
           ? 'मिनी चैलेंज: एडिटर में Heap पर एक `int` बनाएं, `*p` से उसका मान दोगुना करें, प्रिंट करें और बिना किसी लीक के `delete`/`free` करें!'
           : language === 'htmlcss'
-            ? 'मिनी चैलेंज: एडिटर में किसी कार्ड पर `padding: 24px;` और `margin: 16px;` जोड़ें और DOM ट्री में क्लिक करके नया Box Model देखें।'
-            : `मिनी चैलेंज (${topConcept}): एडिटर में एक मान बदलें, Output Predictor में अनुमान लगाएं और Dry Run से जांचें!`,
+            ? 'मिनी चैलेंज: एडिटर में किसी कार्ड पर `padding: 24px;` और `margin: 16px;` जोड़ें और DOM ट्री में देखें।'
+            : `मिनी चैलेंज (${topConcept}): एडिटर में एक मान बदलें, Output Predictor में अनुमान लॉक करें और Dry Run से जांचें!`,
     },
     correctAnswer: 'Verify zero leaks / expected output in the X-Ray canvas',
-    hint: {
-      en: 'Use the Step Forward button after editing to watch each variable change in Variable Watch.',
-      hi: 'एडिट करने के बाद Step Forward दबाकर Variable Watch में हर बदलाव देखें।',
-    },
+    hints: [
+      {
+        en: 'Edit the code in the left editor, then step through using Dry Run.',
+        hi: 'बाएँ एडिटर में कोड बदलें और Dry Run से स्टेप-दर-स्टेप चलाएँ।',
+      },
+      {
+        en: 'Confirm the Health pill shows OK and Variable Watch matches your expectation.',
+        hi: 'सुनिश्चित करें कि स्टेटस OK है और Variable Watch में सही मान दिख रहा है।',
+      },
+    ],
     explanation: {
       en: 'Interactive experimentation builds intuition for how memory, references, and layout update per step.',
       hi: 'खुद कोड बदलकर और स्टेप-दर-स्टेप देखकर मेमोरी और लेआउट की समझ सबसे तेज़ी से मज़बूत होती है।',
@@ -318,6 +500,53 @@ export function generateLearningQuestions(
   });
 
   return questions;
+}
+
+export function analyzePredictionMistake(
+  predicted: string,
+  actual: string,
+  frames: VisualizerFrame[],
+  language: LanguageId
+): LocalizedText {
+  const normPred = predicted.trim().replace(/\r\n/g, '\n');
+  const normActual = actual.trim().replace(/\r\n/g, '\n');
+
+  if (normPred === normActual) {
+    return {
+      en: 'Your prediction matches the traced output line-for-line!',
+      hi: 'आपका अनुमान वास्तविक आउटपुट से बिल्कुल मेल खाता है!',
+    };
+  }
+
+  const lastFrame = frames[frames.length - 1];
+  if (lastFrame?.halted) {
+    return {
+      en: `Execution halted at Line ${lastFrame.line} (${lastFrame.haltReason ?? 'runtime error'}) before completing later print statements.`,
+      hi: `प्रोग्राम लाइन ${lastFrame.line} पर ही रुक गया (${lastFrame.haltReason ?? 'त्रुटि'}), इसलिए आगे के प्रिंट नहीं चल पाए।`,
+    };
+  }
+
+  const predLines = normPred.split('\n');
+  const actLines = normActual.split('\n');
+  if (predLines.length !== actLines.length) {
+    return {
+      en: `Line count mismatch: you predicted ${predLines.length} line(s), while the program printed ${actLines.length} line(s). Check loops or endl/newlines.`,
+      hi: `लाइनों की संख्या अलग है: आपने ${predLines.length} लाइन का अनुमान लगाया, जबकि प्रोग्राम ने ${actLines.length} लाइन प्रिंट की।`,
+    };
+  }
+
+  const diffIdx = actLines.findIndex((l, idx) => l.trim() !== (predLines[idx] ?? '').trim());
+  if (diffIdx !== -1) {
+    return {
+      en: `First mismatch on output line ${diffIdx + 1}: expected "${actLines[diffIdx]}" instead of "${predLines[diffIdx]}". Use Dry Run & Variable Watch to trace how that value changed in ${language.toUpperCase()}.`,
+      hi: `आउटपुट की लाइन ${diffIdx + 1} पर अंतर है: "${predLines[diffIdx]}" की जगह "${actLines[diffIdx]}" मिला। मान कैसे बदला, यह देखने के लिए Dry Run और Variable Watch चलाएँ।`,
+    };
+  }
+
+  return {
+    en: 'Check spacing or punctuation differences between your prediction and actual output.',
+    hi: 'अपने अनुमान और वास्तविक आउटपुट के बीच स्पेस या विराम चिह्नों (punctuation) का अंतर जांचें।',
+  };
 }
 
 export function getDefaultComparePair(language: LanguageId): { labelA: string; codeA: string; labelB: string; codeB: string } {
@@ -437,12 +666,32 @@ export function compareCodeSnippets(
     }
   }
 
+  const hasUnsupportedA = explainCodeLines(codeA, language).some((l) => l.isUnsupported);
+  const hasUnsupportedB = explainCodeLines(codeB, language).some((l) => l.isUnsupported);
+
   const resA = traceFn(codeA);
   const resB = traceFn(codeB);
   const lastA = resA.frames[resA.frames.length - 1];
   const lastB = resB.frames[resB.frames.length - 1];
-  const outputA = lastA?.stdoutText.trim() || (language === 'htmlcss' ? 'Rendered DOM A' : '(no stdout)');
-  const outputB = lastB?.stdoutText.trim() || (language === 'htmlcss' ? 'Rendered DOM B' : '(no stdout)');
+
+  const unverified = Boolean(
+    resA.parseError ||
+      resB.parseError ||
+      hasUnsupportedA ||
+      hasUnsupportedB ||
+      !codeA.trim() ||
+      !codeB.trim()
+  );
+
+  const outputA = resA.parseError
+    ? `Parse error: ${resA.parseError.message}`
+    : lastA?.stdoutText.trim() || (language === 'htmlcss' ? 'Rendered DOM A' : '(no stdout)');
+  const outputB = resB.parseError
+    ? `Parse error: ${resB.parseError.message}`
+    : lastB?.stdoutText.trim() || (language === 'htmlcss' ? 'Rendered DOM B' : '(no stdout)');
+
+  const compA = analyzeComplexity(codeA, language, Boolean(resA.parseError));
+  const compB = analyzeComplexity(codeB, language, Boolean(resB.parseError));
 
   const leaksA = lastA?.heapBlocks.filter((b) => b.status === 'LEAKED').length ?? 0;
   const leaksB = lastB?.heapBlocks.filter((b) => b.status === 'LEAKED').length ?? 0;
@@ -450,33 +699,62 @@ export function compareCodeSnippets(
   const faultsB = lastB?.halted ? 1 : 0;
 
   const summary = {
-    en: `Found ${diffCount} differing line(s) between Snippet A and Snippet B.`,
-    hi: `दोनों कोड स्निपेट के बीच ${diffCount} लाइनों में अंतर मिला।`,
+    en: `Found ${diffCount} differing line(s) between Snippet A and Snippet B (${language.toUpperCase()}).`,
+    hi: `दोनों ${language.toUpperCase()} स्निपेट के बीच ${diffCount} लाइनों में अंतर मिला।`,
+  };
+
+  const logicDiff = {
+    en:
+      diffCount === 0
+        ? 'Both snippets are identical line-for-line.'
+        : `Snippet B modifies ${diffCount} line(s) compared to Snippet A, changing how variables/references or cleanup execute.`,
+    hi:
+      diffCount === 0
+        ? 'दोनों स्निपेट बिल्कुल एक जैसे हैं।'
+        : `स्निपेट B में ${diffCount} लाइनें बदली गई हैं, जिससे वेरिएबल, रेफरेंस या मेमोरी क्लीनअप का तरीका बदलता है।`,
+  };
+
+  const avgLenA = linesA.reduce((s, l) => s + l.trim().length, 0) / Math.max(1, linesA.length);
+  const avgLenB = linesB.reduce((s, l) => s + l.trim().length, 0) / Math.max(1, linesB.length);
+  const readabilityNote = {
+    en: `Snippet A has ${linesA.length} line(s) (avg ${Math.round(avgLenA)} chars); Snippet B has ${linesB.length} line(s) (avg ${Math.round(avgLenB)} chars).`,
+    hi: `स्निपेट A में ${linesA.length} लाइनें हैं; स्निपेट B में ${linesB.length} लाइनें हैं।`,
+  };
+
+  const efficiencyNote = {
+    en: `Time/Space: A is ${compA.timeComplexity} / ${compA.spaceComplexity} (${compA.confidence}); B is ${compB.timeComplexity} / ${compB.spaceComplexity} (${compB.confidence}).`,
+    hi: `समय/मेमोरी: A है ${compA.timeComplexity} / ${compA.spaceComplexity}; B है ${compB.timeComplexity} / ${compB.spaceComplexity}.`,
   };
 
   let whyOutputDiffers = {
-    en:
-      outputA === outputB
+    en: unverified
+      ? 'Runtime behavior cannot be reliably verified because one or both snippets contain syntax errors or unsupported constructs.'
+      : outputA === outputB
         ? 'Both snippets produce the same stdout, though their internal memory/reference behavior may differ.'
-        : `Snippet A prints "${outputA}" while Snippet B prints "${outputB}" due to different memory/reference operations.`,
-    hi:
-      outputA === outputB
+        : `Snippet A outputs "${outputA}" while Snippet B outputs "${outputB}" due to different memory/reference operations.`,
+    hi: unverified
+      ? 'दोनों में से किसी स्निपेट में सिंटैक्स त्रुटि या असमर्थित सिंटैक्स होने के कारण व्यवहार की पूरी पुष्टि नहीं की जा सकी।'
+      : outputA === outputB
         ? 'दोनों का आउटपुट समान है, लेकिन मेमोरी और रेफरेंस का व्यवहार अलग हो सकता है।'
-        : `स्निपेट A "${outputA}" प्रिंट करता है जबकि स्निपेट B "${outputB}" प्रिंट करता है।`,
+        : `स्निपेट A "${outputA}" आउटपुट देता है जबकि स्निपेट B "${outputB}" देता है।`,
   };
 
   let recommendation = {
-    en: 'Compare how each snippet manages references, copies, and memory cleanup.',
-    hi: 'देखें कि कौन सा तरीका मेमोरी और रेफरेंस को अधिक सुरक्षित ढंग से संभालता है।',
+    en: unverified
+      ? 'Fix syntax or unsupported constructs in both snippets before relying on comparison results.'
+      : 'Compare how each snippet manages references, copies, and memory cleanup.',
+    hi: unverified
+      ? 'सही तुलना देखने के लिए पहले दोनों स्निपेट की सिंटैक्स त्रुटियाँ ठीक करें।'
+      : 'देखें कि कौन सा तरीका मेमोरी और रेफरेंस को अधिक सुरक्षित ढंग से संभालता है।',
   };
 
-  if (language === 'cpp' && (leaksA !== leaksB || faultsA !== faultsB)) {
+  if (!unverified && language === 'cpp' && (leaksA !== leaksB || faultsA !== faultsB)) {
     const better = leaksB + faultsB < leaksA + faultsA ? 'Snippet B' : 'Snippet A';
     recommendation = {
       en: `${better} is safer: Snippet A has ${leaksA} leak(s) / ${faultsA} fault(s), while Snippet B has ${leaksB} leak(s) / ${faultsB} fault(s).`,
       hi: `${better} अधिक सुरक्षित है: स्निपेट A में ${leaksA} लीक / ${faultsA} त्रुटि है, जबकि स्निपेट B में ${leaksB} लीक / ${faultsB} त्रुटि है।`,
     };
-  } else if (language === 'htmlcss') {
+  } else if (!unverified && language === 'htmlcss') {
     whyOutputDiffers = {
       en: 'Different CSS box-sizing or layout rules change the computed element dimensions in the Box Model.',
       hi: 'अलग CSS box-sizing या लेआउट नियमों से Box Model के आकार बदल जाते हैं।',
@@ -492,6 +770,16 @@ export function compareCodeSnippets(
     changedLines,
     outputA,
     outputB,
+    canVerifyBehavior: !unverified,
+    verificationNotice: unverified
+      ? {
+          en: 'Behavior could not be fully verified due to parse errors, empty code, or unsupported subset constructs.',
+          hi: 'सिंटैक्स त्रुटि या असमर्थित सिंटैक्स के कारण व्यवहार की पूरी जांच संभव नहीं हुई।',
+        }
+      : undefined,
+    logicDiff,
+    readabilityNote,
+    efficiencyNote,
     whyOutputDiffers,
     recommendation,
   };

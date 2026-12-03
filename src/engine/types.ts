@@ -286,7 +286,7 @@ export interface CodeSummaryReport {
 export interface ErrorExplanation {
   diagnosticId: string;
   line: number;
-  category: 'syntax' | 'runtime' | 'logical';
+  category: 'syntax' | 'runtime' | 'logical' | 'unsupported';
   severity: DiagnosticSeverity;
   title: string;
   whatWentWrong: LocalizedText;
@@ -302,7 +302,7 @@ export interface ComplexityReport {
   maxLoopDepth: number;
   hasRecursion: boolean;
   hasDynamicAllocation: boolean;
-  confidence: 'exact-bounded' | 'approximate';
+  confidence: 'exact' | 'approximate' | 'unknown';
   reasoning: LocalizedText[];
   disclaimer: LocalizedText;
 }
@@ -317,6 +317,7 @@ export interface ConceptTag {
 }
 
 export interface LearningPathStep {
+  id: string;
   level: ConceptLevel;
   topic: string;
   status: 'completed-in-code' | 'recommended-next' | 'upcoming';
@@ -326,7 +327,8 @@ export interface LearningPathStep {
 export interface QualityTip {
   id: string;
   line?: number;
-  category: 'readability' | 'naming' | 'organization' | 'duplication' | 'best-practice';
+  kind: 'definite-issue' | 'optional-improvement';
+  category: 'readability' | 'naming' | 'organization' | 'duplication' | 'possible-bug' | 'maintainability';
   title: string;
   suggestion: LocalizedText;
 }
@@ -337,15 +339,17 @@ export interface GlossaryEntry {
   shortDef: LocalizedText;
   example: string;
   languages: LanguageId[];
+  matchPattern?: string;
 }
 
 export interface QuizQuestion {
   id: string;
   kind: 'predict-output' | 'mcq' | 'concept' | 'challenge';
+  difficulty: ConceptLevel;
   prompt: LocalizedText;
   options?: string[];
   correctAnswer: string;
-  hint: LocalizedText;
+  hints: LocalizedText[];
   explanation: LocalizedText;
 }
 
@@ -354,6 +358,11 @@ export interface ComparisonResult {
   changedLines: { lineA?: string; lineB?: string; lineNumber: number; status: 'same' | 'modified' | 'added' | 'removed' }[];
   outputA: string;
   outputB: string;
+  canVerifyBehavior: boolean;
+  verificationNotice?: LocalizedText;
+  logicDiff: LocalizedText;
+  readabilityNote: LocalizedText;
+  efficiencyNote: LocalizedText;
   whyOutputDiffers: LocalizedText;
   recommendation: LocalizedText;
 }

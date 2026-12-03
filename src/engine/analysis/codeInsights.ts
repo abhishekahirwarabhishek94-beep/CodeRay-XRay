@@ -7,6 +7,7 @@ import {
   QualityTip,
   VisualizerFrame,
 } from '../types';
+import { explainCodeLines } from './lineExplainer';
 
 export function detectConcepts(source: string, language: LanguageId): ConceptTag[] {
   const tags: ConceptTag[] = [];
@@ -17,7 +18,9 @@ export function detectConcepts(source: string, language: LanguageId): ConceptTag
   };
 
   if (language === 'htmlcss') {
-    add('dom-tree', 'DOM Hierarchy', 'Beginner', 'Nested HTML elements forming a tree structure.', 'नेस्टेड HTML टैग्स जो DOM ट्री बनाते हैं।');
+    if (/<[a-zA-Z]/.test(source)) {
+      add('dom-tree', 'DOM Hierarchy', 'Beginner', 'Nested HTML elements forming a tree structure.', 'नेस्टेड HTML टैग्स जो DOM ट्री बनाते हैं।');
+    }
     if (/<style|margin|padding|border/.test(source)) {
       add('box-model', 'CSS Box Model', 'Beginner', 'Margin, border, padding, and content layers.', 'Margin, Border, Padding और Content परतें।');
     }
@@ -45,19 +48,19 @@ export function detectConcepts(source: string, language: LanguageId): ConceptTag
     add('loops', 'Loops', 'Beginner', 'Repeating a block of code multiple times.', 'कोड को बार-बार दोहराना।');
   }
 
-  if (/(\[|\bnew\s+\w+\[|int\[\]|dict|\{[^}]*:)/.test(source)) {
+  if (/(\[.*\]|\bnew\s+\w+\[|int\[\]|dict|\{[^}]*:|\([^,)]+,[^)]*\))/.test(source)) {
     add('collections', 'Arrays / Lists / Maps', 'Beginner', 'Storing multiple values in indexed or key-value structures.', 'एक साथ कई मानों को लिस्ट, ऐरे या डिक्शनरी में रखना।');
   }
 
   const fnMatches = Array.from(
     source.matchAll(/\b(?:def|function|void|int|double|boolean|String)\s+([a-zA-Z_]\w*)\s*\(/g)
   ).map((m) => m[1]);
-  const userFns = fnMatches.filter((n) => n !== 'main' && n !== 'if' && n !== 'for' && n !== 'while');
-  if (userFns.length > 0 || language === 'cpp' || language === 'java') {
+  const allFns = fnMatches.filter((n) => n !== 'if' && n !== 'for' && n !== 'while' && n !== 'switch');
+  const userFns = allFns.filter((n) => n !== 'main');
+  if (allFns.length > 0) {
     add('functions', 'Functions & Stack Frames', 'Intermediate', 'Reusable blocks that push/pop stack frames when called.', 'दोबारा इस्तेमाल होने वाले फ़ंक्शन जो कॉल स्टैक पर फ़्रेम बनाते हैं।');
   }
 
-  // Recursion check: user function name appears inside its own body
   for (const fn of userFns) {
     const callCount = (source.match(new RegExp(`\\b${fn}\\s*\\(`, 'g')) ?? []).length;
     if (callCount >= 2) {
@@ -91,8 +94,12 @@ export function detectConcepts(source: string, language: LanguageId): ConceptTag
   return tags;
 }
 
-export function buildMiniLearningPath(concepts: ConceptTag[]): LearningPathStep[] {
+export function buildMiniLearningPath(
+  concepts: ConceptTag[],
+  completedTopicIds: string[] = []
+): LearningPathStep[] {
   const presentIds = new Set(concepts.map((c) => c.id));
+  const doneSet = new Set(completedTopicIds);
   const curriculum: { level: LearningPathStep['level']; id: string; topic: string; en: string; hi: string }[] = [
     { level: 'Beginner', id: 'variables', topic: 'Variables & Data Types', en: 'Store values in named memory slots.', hi: 'नाम वाले मेमोरी स्लॉट में मान रखना।' },
     { level: 'Beginner', id: 'conditionals', topic: 'Conditionals & Loops', en: 'Control program decisions and repetition.', hi: 'शर्तों और लूप से प्रोग्राम का बहाव नियंत्रित करना।' },
@@ -105,18 +112,25 @@ export function buildMiniLearningPath(concepts: ConceptTag[]): LearningPathStep[
 
   let pickedNext = false;
   return curriculum.map((item) => {
-    const inCode = presentIds.has(item.id) || (item.id === 'object-refs' && presentIds.has('pointers'));
+    const inCode =
+      doneSet.has(item.id) ||
+      presentIds.has(item.id) ||
+      (item.id === 'object-refs' && presentIds.has('pointers')) ||
+      (item.id === 'heap-memory' && presentIds.has('closures'));
+
     if (inCode) {
       return {
+        id: item.id,
         level: item.level,
         topic: item.topic,
         status: 'completed-in-code',
-        reason: { en: `Practiced in current code: ${item.en}`, hi: `मौजूदा कोड में प्रयुक्त: ${item.hi}` },
+        reason: { en: `Practiced / mastered: ${item.en}`, hi: `पूर्ण / प्रयुक्त: ${item.hi}` },
       };
     }
     if (!pickedNext) {
       pickedNext = true;
       return {
+        id: item.id,
         level: item.level,
         topic: item.topic,
         status: 'recommended-next',
@@ -124,6 +138,7 @@ export function buildMiniLearningPath(concepts: ConceptTag[]): LearningPathStep[
       };
     }
     return {
+      id: item.id,
       level: item.level,
       topic: item.topic,
       status: 'upcoming',
@@ -132,7 +147,60 @@ export function buildMiniLearningPath(concepts: ConceptTag[]): LearningPathStep[
   });
 }
 
-export function analyzeComplexity(source: string, language: LanguageId): ComplexityReport {
+export function analyzeComplexity(
+  source: string,
+  language: LanguageId,
+  hasParseError = false
+): ComplexityReport {
+  if (!source.trim() || hasParseError) {
+    return {
+      timeComplexity: 'Unknown',
+      spaceComplexity: 'Unknown',
+      loopCount: 0,
+      maxLoopDepth: 0,
+      hasRecursion: false,
+      hasDynamicAllocation: false,
+      confidence: 'unknown',
+      reasoning: [
+        {
+          en: hasParseError
+            ? 'Code contains a syntax error, so complexity cannot be analyzed reliably until fixed.'
+            : 'Editor is empty — write code to analyze time and space complexity.',
+          hi: hasParseError
+            ? 'कोड में सिंटैक्स त्रुटि है, इसलिए ठीक होने तक जटिलता का सटीक अनुमान नहीं लगाया जा सकता।'
+            : 'एडिटर खाली है — जटिलता जांचने के लिए कोड लिखें।',
+        },
+      ],
+      disclaimer: {
+        en: 'Unknown: Fix syntax errors or supply supported control flow before relying on Big-O estimates.',
+        hi: 'अज्ञात (Unknown): सटीक Big-O देखने के लिए पहले सिंटैक्स त्रुटि ठीक करें।',
+      },
+    };
+  }
+
+  const hasUnsupported = explainCodeLines(source, language).some((l) => l.isUnsupported);
+  if (hasUnsupported) {
+    return {
+      timeComplexity: 'Unknown',
+      spaceComplexity: 'Unknown',
+      loopCount: 0,
+      maxLoopDepth: 0,
+      hasRecursion: false,
+      hasDynamicAllocation: false,
+      confidence: 'unknown',
+      reasoning: [
+        {
+          en: 'Contains unsupported constructs (e.g. switch, try/catch, or list comprehension), so static complexity cannot be guaranteed.',
+          hi: 'कोड में असमर्थित सिंटैक्स है, इसलिए जटिलता का विश्वसनीय अनुमान संभव नहीं है।',
+        },
+      ],
+      disclaimer: {
+        en: 'Unknown: CodeRay never guesses Big-O for unsupported constructs.',
+        hi: 'अज्ञात (Unknown): असमर्थित सिंटैक्स के लिए अनुमान नहीं लगाया जाता।',
+      },
+    };
+  }
+
   if (language === 'htmlcss') {
     const tagCount = (source.match(/<[a-zA-Z][a-zA-Z0-9-]*/g) ?? []).length;
     return {
@@ -150,8 +218,8 @@ export function analyzeComplexity(source: string, language: LanguageId): Complex
         },
       ],
       disclaimer: {
-        en: 'Browser layout complexity depends on CSS selectors, flexbox/grid passes, and viewport size.',
-        hi: 'ब्राउज़र लेआउट की वास्तविक गति CSS सेलेक्टर्स और स्क्रीन आकार पर निर्भर करती है।',
+        en: 'Approximate: Browser layout complexity depends on CSS selectors, flexbox/grid passes, and viewport size.',
+        hi: 'अनुमानित: ब्राउज़र लेआउट की गति CSS सेलेक्टर्स और स्क्रीन आकार पर निर्भर करती है।',
       },
     };
   }
@@ -203,7 +271,7 @@ export function analyzeComplexity(source: string, language: LanguageId): Complex
     }
   }
 
-  const hasDynamicAllocation = /\b(new\s+|malloc|calloc|append)\b/.test(source) || /\[.*\]/.test(source);
+  const hasDynamicAllocation = /\b(new\s+|malloc|calloc|append|push)\b/.test(source) || /\[.*\]/.test(source);
   const hasWhile = /\bwhile\b/.test(source);
 
   let timeComplexity = 'O(1)';
@@ -225,7 +293,7 @@ export function analyzeComplexity(source: string, language: LanguageId): Complex
   }
 
   const confidence: ComplexityReport['confidence'] =
-    !hasWhile && !hasRecursion && maxLoopDepth <= 2 ? 'exact-bounded' : 'approximate';
+    !hasWhile && !hasRecursion && maxLoopDepth <= 2 ? 'exact' : 'approximate';
 
   const reasoning: ComplexityReport['reasoning'] = [];
   if (loopCount === 0 && !hasRecursion) {
@@ -265,12 +333,12 @@ export function analyzeComplexity(source: string, language: LanguageId): Complex
     disclaimer: {
       en:
         confidence === 'approximate'
-          ? 'Approximate static estimate: actual Big-O depends on input bounds, early returns, or while-loop termination.'
-          : 'Estimated from static control-flow structure; actual constant factors depend on input sizes.',
+          ? 'Approximate: Actual Big-O depends on runtime loop conditions, recursion branching, or data size.'
+          : 'Exact (for current static structure): Sequential/bounded loop depth with no unknown dynamic branches.',
       hi:
         confidence === 'approximate'
-          ? 'अनुमानित जटिलता: वास्तविक Big-O इनपुट के आकार और लूप रुकने की शर्त पर निर्भर करता है।'
-          : 'स्थिर कोड संरचना के आधार पर अनुमान; सटीक समय इनपुट आकार पर निर्भर करेगा।',
+          ? 'अनुमानित (Approximate): वास्तविक Big-O इनपुट आकार या लूप रुकने की शर्त पर निर्भर करता है।'
+          : 'सटीक (Exact): मौजूदा स्थिर कोड संरचना में कोई अनिश्चित लूप या रिकर्शन नहीं है।',
     },
   };
 }
@@ -295,7 +363,16 @@ export function analyzeCodeSummary(
   if (/\b(cin|scanf|input\s*\(|Scanner)\b/.test(source)) {
     inputs.push('Interactive stream input');
   } else {
-    inputs.push('Hardcoded literals & initial variables in source');
+    const paramMatches = Array.from(
+      source.matchAll(/\b(?:def|function|static\s+\w+|void)\s+\w+\s*\(([^)]+)\)/g)
+    )
+      .map((m) => m[1].trim())
+      .filter((p) => p && p !== 'String[] args');
+    if (paramMatches.length > 0) {
+      inputs.push(`Function parameters (${paramMatches[0]}) & literal values`);
+    } else {
+      inputs.push('Initial literals & variables defined in source');
+    }
   }
 
   const outputs = lastFrame?.stdoutText
@@ -361,15 +438,50 @@ export function analyzeCodeSummary(
   };
 }
 
-export function generateQualityTips(source: string, language: LanguageId): QualityTip[] {
+export function generateQualityTips(
+  source: string,
+  language: LanguageId,
+  frames: VisualizerFrame[] = []
+): QualityTip[] {
   const tips: QualityTip[] = [];
   const lines = source.split(/\r?\n/);
+  const lastFrame = frames[frames.length - 1];
+
+  // Definite issues derived from actual runtime diagnostics
+  if (lastFrame) {
+    const leaks = lastFrame.heapBlocks.filter((b) => b.status === 'LEAKED');
+    if (leaks.length > 0) {
+      tips.push({
+        id: 'def-leak',
+        kind: 'definite-issue',
+        category: 'possible-bug',
+        title: `Definite Memory Leak (${leaks.length} block${leaks.length > 1 ? 's' : ''})`,
+        suggestion: {
+          en: `Heap block(s) at ${leaks.map((l) => l.address).join(', ')} remained unfreed. Add delete/free() on every allocation path.`,
+          hi: `${leaks.map((l) => l.address).join(', ')} पर Heap ब्लॉक free नहीं किए गए। हर आवंटन के लिए delete/free() जोड़ें।`,
+        },
+      });
+    }
+    if (lastFrame.diagnostics.some((d) => d.code === 'DANGLING_POINTER')) {
+      tips.push({
+        id: 'def-dangling',
+        kind: 'definite-issue',
+        category: 'possible-bug',
+        title: 'Definite Dangling Pointer Risk',
+        suggestion: {
+          en: 'A pointer still holds a freed address. Resetting it to nullptr/NULL immediately after delete/free prevents Use-After-Free.',
+          hi: 'एक पॉइंटर में अभी भी free हो चुका पता है। delete/free के तुरंत बाद उसे nullptr/NULL सेट करें।',
+        },
+      });
+    }
+  }
 
   if (language === 'cpp') {
     if (/\b(delete|free)\b/.test(source) && !/(nullptr|NULL)/.test(source)) {
       tips.push({
         id: 'cpp-null-after-free',
-        category: 'best-practice',
+        kind: 'optional-improvement',
+        category: 'possible-bug',
         title: 'Nullify pointers after delete / free()',
         suggestion: {
           en: 'Always assign `ptr = nullptr;` (or `NULL` in C) immediately after freeing memory to prevent Use-After-Free bugs.',
@@ -377,10 +489,23 @@ export function generateQualityTips(source: string, language: LanguageId): Quali
         },
       });
     }
+    if (/\bnew\s+/.test(source)) {
+      tips.push({
+        id: 'cpp-modern-raii',
+        kind: 'optional-improvement',
+        category: 'maintainability',
+        title: 'Consider smart pointers in production C++',
+        suggestion: {
+          en: 'Raw `new`/`delete` is great for learning memory internals; in real C++ projects, prefer `std::unique_ptr` or `std::vector` to avoid manual leaks.',
+          hi: 'मेमोरी समझने के लिए `new`/`delete` बढ़िया हैं; बड़े C++ प्रोजेक्ट में `std::unique_ptr` या `std::vector` लीक से बचाते हैं।',
+        },
+      });
+    }
     if (/\bmalloc\s*\(/.test(source)) {
       tips.push({
         id: 'cpp-check-malloc',
-        category: 'best-practice',
+        kind: 'optional-improvement',
+        category: 'maintainability',
         title: 'Validate malloc() allocations',
         suggestion: {
           en: 'In production C code, check `if (ptr == NULL)` after calling `malloc()` before writing to the memory.',
@@ -390,7 +515,6 @@ export function generateQualityTips(source: string, language: LanguageId): Quali
     }
   }
 
-  // Check short single-letter variable names outside loop counters
   const declMatches = Array.from(
     source.matchAll(/\b(?:let|const|var|int|double|float)\s+([a-zA-Z_]\w*)\b/g)
   ).map((m) => m[1]);
@@ -398,6 +522,7 @@ export function generateQualityTips(source: string, language: LanguageId): Quali
   if (shortVars.length > 0) {
     tips.push({
       id: 'naming-descriptive',
+      kind: 'optional-improvement',
       category: 'naming',
       title: 'Use descriptive variable names',
       suggestion: {
@@ -407,12 +532,12 @@ export function generateQualityTips(source: string, language: LanguageId): Quali
     });
   }
 
-  // Long lines check
   const longLineIdx = lines.findIndex((l) => l.length > 90);
   if (longLineIdx !== -1) {
     tips.push({
       id: 'readability-length',
       line: longLineIdx + 1,
+      kind: 'optional-improvement',
       category: 'readability',
       title: 'Break up long lines',
       suggestion: {
@@ -422,7 +547,6 @@ export function generateQualityTips(source: string, language: LanguageId): Quali
     });
   }
 
-  // Repeated stdout lines check
   const trimmedNonEmpty = lines.map((l) => l.trim()).filter((l) => l.length > 12 && !l.startsWith('//') && !l.startsWith('#'));
   const seen = new Set<string>();
   let dupLine: string | null = null;
@@ -436,6 +560,7 @@ export function generateQualityTips(source: string, language: LanguageId): Quali
   if (dupLine) {
     tips.push({
       id: 'duplication-helper',
+      kind: 'optional-improvement',
       category: 'duplication',
       title: 'Avoid repeated identical statements',
       suggestion: {
@@ -448,6 +573,7 @@ export function generateQualityTips(source: string, language: LanguageId): Quali
   if (tips.length === 0) {
     tips.push({
       id: 'clean-code',
+      kind: 'optional-improvement',
       category: 'organization',
       title: 'Clean & readable structure',
       suggestion: {

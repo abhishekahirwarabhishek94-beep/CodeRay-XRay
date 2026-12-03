@@ -1,4 +1,5 @@
 import { Diagnostic, ErrorExplanation, LanguageId } from '../types';
+import { explainCodeLines } from './lineExplainer';
 
 export function explainDiagnostics(
   diagnostics: Diagnostic[],
@@ -6,8 +7,10 @@ export function explainDiagnostics(
   language: LanguageId
 ): ErrorExplanation[] {
   const lines = source.split(/\r?\n/);
+  const syntaxErrorLines = new Set<number>();
 
-  return diagnostics.map((d): ErrorExplanation => {
+  const results: ErrorExplanation[] = diagnostics.map((d): ErrorExplanation => {
+    if (d.code === 'SYNTAX_ERROR') syntaxErrorLines.add(d.line);
     const lineText = (lines[d.line - 1] ?? '').trim();
     const whereOccurred = `Line ${d.line}${lineText ? `: \`${lineText}\`` : ''}`;
 
@@ -136,7 +139,6 @@ export function explainDiagnostics(
       };
     }
 
-    // General runtime errors (Python/Java/JS)
     return {
       diagnosticId: d.id,
       line: d.line,
@@ -158,4 +160,26 @@ export function explainDiagnostics(
       },
     };
   });
+
+  // Also include unsupported interpreter constructs transparently
+  if (source.trim().length > 0) {
+    const lineExps = explainCodeLines(source, language);
+    for (const le of lineExps) {
+      if (le.isUnsupported && !syntaxErrorLines.has(le.line)) {
+        results.push({
+          diagnosticId: `unsupported_l${le.line}`,
+          line: le.line,
+          category: 'unsupported',
+          severity: 'warning',
+          title: 'Unsupported Subset Construct',
+          whereOccurred: `Line ${le.line}: \`${le.code.trim()}\``,
+          whatWentWrong: le.what,
+          whyHappened: le.why,
+          howToFix: le.whatChanges,
+        });
+      }
+    }
+  }
+
+  return results;
 }

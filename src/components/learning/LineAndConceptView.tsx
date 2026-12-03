@@ -1,5 +1,5 @@
-import React from 'react';
-import { Lightbulb, Compass, Cpu, CheckCircle2, ArrowRightCircle, AlertTriangle } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Lightbulb, Compass, Cpu, CheckCircle2, ArrowRightCircle, AlertTriangle, RotateCcw } from 'lucide-react';
 import { ExplanationLanguage, LanguageId, VisualizerFrame } from '../../engine/types';
 import { explainCodeLines, getBeginnerAnalogies } from '../../engine/analysis/lineExplainer';
 import { buildMiniLearningPath, detectConcepts } from '../../engine/analysis/codeInsights';
@@ -15,6 +15,17 @@ interface LineAndConceptViewProps {
   onJumpToLine?: (line: number) => void;
 }
 
+const PATH_STORAGE_KEY = 'coderay_learning_path_v1';
+
+function loadCompletedTopics(): string[] {
+  try {
+    const raw = window.localStorage.getItem(PATH_STORAGE_KEY);
+    return raw ? (JSON.parse(raw) as string[]) : [];
+  } catch {
+    return [];
+  }
+}
+
 export const LineAndConceptView: React.FC<LineAndConceptViewProps> = ({
   code,
   language,
@@ -24,11 +35,22 @@ export const LineAndConceptView: React.FC<LineAndConceptViewProps> = ({
   explanationLang,
   onJumpToLine,
 }) => {
+  const [completedTopics, setCompletedTopics] = useState<string[]>(() => loadCompletedTopics());
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(PATH_STORAGE_KEY, JSON.stringify(completedTopics));
+    } catch {
+      // ignore storage failure
+    }
+  }, [completedTopics]);
+
   const activeLine = currentFrame.line;
   const lineExplanations = explainCodeLines(code, language);
   const analogies = getBeginnerAnalogies(code, language);
   const concepts = detectConcepts(code, language);
-  const learningPath = buildMiniLearningPath(concepts);
+  const learningPath = buildMiniLearningPath(concepts, completedTopics);
+  const completedCount = learningPath.filter((s) => s.status === 'completed-in-code').length;
   const watched = buildVariableWatch(frames, stepIndex);
   const changedVars = watched.filter((w) => w.changed || w.isNew);
   const unsupportedLines = lineExplanations.filter((l) => l.isUnsupported);
@@ -36,6 +58,12 @@ export const LineAndConceptView: React.FC<LineAndConceptViewProps> = ({
 
   const activeExp =
     lineExplanations.find((l) => l.line === activeLine) ?? lineExplanations[0];
+
+  const toggleTopicComplete = (id: string) => {
+    setCompletedTopics((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 h-full min-h-0">
@@ -51,7 +79,6 @@ export const LineAndConceptView: React.FC<LineAndConceptViewProps> = ({
         </div>
 
         <div className="flex-1 overflow-auto p-2.5 space-y-2.5">
-          {/* Unsupported Constructs Banner if any */}
           {unsupportedLines.length > 0 && (
             <div className="rounded-lg border border-amber-500/50 bg-amber-950/25 p-2.5 text-xs text-amber-200 flex items-start gap-2">
               <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
@@ -68,7 +95,6 @@ export const LineAndConceptView: React.FC<LineAndConceptViewProps> = ({
             </div>
           )}
 
-          {/* Active Line Spotlight Card (Synchronized with Dry Run) */}
           {activeExp && (
             <div
               className={`rounded-lg border p-3 space-y-1.5 ${
@@ -123,7 +149,6 @@ export const LineAndConceptView: React.FC<LineAndConceptViewProps> = ({
             </div>
           )}
 
-          {/* All Lines List */}
           <div className="space-y-1.5">
             {lineExplanations
               .filter((item) => item.code.trim().length > 0)
@@ -191,70 +216,110 @@ export const LineAndConceptView: React.FC<LineAndConceptViewProps> = ({
         <div className="rounded-xl border border-[#1E293B] bg-[#0B0F19] p-3 space-y-2">
           <div className="flex items-center gap-1.5 font-mono text-xs font-semibold text-emerald-300">
             <Cpu className="w-4 h-4" />
-            <span>{isHi ? 'कोड में प्रयुक्त कॉन्सेप्ट (Detected Concepts)' : 'Concept Detector'}</span>
+            <span>{isHi ? 'कोड में प्रयुक्त कॉन्सेप्ट (Concept Detector)' : 'Concept Detector'}</span>
           </div>
-          <div className="flex flex-wrap gap-1.5">
-            {concepts.map((c) => (
-              <span
-                key={c.id}
-                title={c.description[explanationLang]}
-                className={`px-2 py-1 rounded-md font-mono text-[11px] border ${
-                  c.level === 'Beginner'
-                    ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
-                    : c.level === 'Intermediate'
-                      ? 'bg-cyan-500/10 text-cyan-300 border-cyan-500/30'
-                      : 'bg-purple-500/10 text-purple-300 border-purple-500/30'
-                }`}
-              >
-                {c.name} · <span className="opacity-75">{c.level}</span>
-              </span>
-            ))}
-          </div>
+          {concepts.length === 0 ? (
+            <p className="text-xs text-slate-500 font-mono">No recognizable concepts detected yet.</p>
+          ) : (
+            <div className="space-y-1.5">
+              {concepts.map((c) => (
+                <div
+                  key={c.id}
+                  className="rounded-lg border border-[#1E293B] bg-[#0F1624] px-2.5 py-1.5 text-xs flex items-start justify-between gap-2"
+                >
+                  <div>
+                    <div className="font-mono font-semibold text-slate-100">{c.name}</div>
+                    <div className="text-slate-400 text-[11px]">{c.description[explanationLang]}</div>
+                  </div>
+                  <span
+                    className={`shrink-0 px-1.5 py-0.5 rounded font-mono text-[10px] border ${
+                      c.level === 'Beginner'
+                        ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
+                        : c.level === 'Intermediate'
+                          ? 'bg-cyan-500/10 text-cyan-300 border-cyan-500/30'
+                          : 'bg-purple-500/10 text-purple-300 border-purple-500/30'
+                    }`}
+                  >
+                    {c.level}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
 
-        {/* Mini Learning Path */}
+        {/* Mini Learning Path with Local Progress Tracking */}
         <div className="rounded-xl border border-[#1E293B] bg-[#0B0F19] p-3 space-y-2">
-          <div className="flex items-center gap-1.5 font-mono text-xs font-semibold text-sky-300">
-            <Compass className="w-4 h-4" />
-            <span>{isHi ? 'मिनी लर्निंग पाथ (Learning Path)' : 'Mini Learning Path (Beginner → Advanced)'}</span>
-          </div>
-          <div className="space-y-1.5">
-            {learningPath.map((step) => (
-              <div
-                key={step.topic}
-                className={`rounded-lg border px-2.5 py-2 text-xs flex items-start gap-2 ${
-                  step.status === 'recommended-next'
-                    ? 'border-cyan-400/60 bg-cyan-950/25'
-                    : step.status === 'completed-in-code'
-                      ? 'border-emerald-500/30 bg-emerald-950/10'
-                      : 'border-[#1E293B] bg-[#0F1624]/40 opacity-75'
-                }`}
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 font-mono text-xs font-semibold text-sky-300">
+              <Compass className="w-4 h-4" />
+              <span>{isHi ? 'मिनी लर्निंग पाथ (Learning Path)' : 'Mini Learning Path'}</span>
+            </span>
+            <div className="flex items-center gap-2 font-mono text-[10px]">
+              <span className="text-emerald-300">
+                {completedCount}/{learningPath.length} mastered
+              </span>
+              <button
+                type="button"
+                onClick={() => setCompletedTopics([])}
+                title="Reset learning path progress"
+                className="p-1 rounded border border-[#1E293B] bg-[#0F1624] text-slate-400 hover:text-slate-200"
               >
-                {step.status === 'completed-in-code' ? (
-                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-                ) : (
-                  <ArrowRightCircle
-                    className={`w-4 h-4 shrink-0 mt-0.5 ${
-                      step.status === 'recommended-next' ? 'text-cyan-400' : 'text-slate-500'
-                    }`}
-                  />
-                )}
-                <div>
-                  <div className="font-semibold text-slate-100 flex items-center gap-2">
-                    <span>{step.topic}</span>
-                    <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">
-                      {step.level}
-                    </span>
-                    {step.status === 'recommended-next' && (
-                      <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-300">
-                        NEXT
+                <RotateCcw className="w-3 h-3" />
+              </button>
+            </div>
+          </div>
+
+          {/* Progress Bar */}
+          <div className="w-full h-1.5 rounded-full bg-[#0F1624] overflow-hidden border border-[#1E293B]">
+            <div
+              className="h-full bg-gradient-to-r from-cyan-400 to-emerald-400 transition-all duration-300"
+              style={{ width: `${Math.round((completedCount / Math.max(1, learningPath.length)) * 100)}%` }}
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            {learningPath.map((step) => {
+              const isDone = step.status === 'completed-in-code';
+              return (
+                <button
+                  key={step.id}
+                  type="button"
+                  onClick={() => toggleTopicComplete(step.id)}
+                  className={`w-full text-left rounded-lg border px-2.5 py-2 text-xs flex items-start gap-2 transition-colors ${
+                    step.status === 'recommended-next'
+                      ? 'border-cyan-400/60 bg-cyan-950/25 hover:bg-cyan-950/35'
+                      : isDone
+                        ? 'border-emerald-500/35 bg-emerald-950/15 hover:bg-emerald-950/25'
+                        : 'border-[#1E293B] bg-[#0F1624]/40 opacity-80 hover:opacity-100'
+                  }`}
+                >
+                  {isDone ? (
+                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                  ) : (
+                    <ArrowRightCircle
+                      className={`w-4 h-4 shrink-0 mt-0.5 ${
+                        step.status === 'recommended-next' ? 'text-cyan-400' : 'text-slate-500'
+                      }`}
+                    />
+                  )}
+                  <div className="flex-1">
+                    <div className="font-semibold text-slate-100 flex items-center gap-2 flex-wrap">
+                      <span>{step.topic}</span>
+                      <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">
+                        {step.level}
                       </span>
-                    )}
+                      {step.status === 'recommended-next' && (
+                        <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-300">
+                          NEXT
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-slate-400 mt-0.5">{step.reason[explanationLang]}</p>
                   </div>
-                  <p className="text-slate-400 mt-0.5">{step.reason[explanationLang]}</p>
-                </div>
-              </div>
-            ))}
+                </button>
+              );
+            })}
           </div>
         </div>
       </div>
