@@ -86,17 +86,17 @@ export const TopNav: React.FC<TopNavProps> = ({
   return (
     <header className="relative shrink-0 border-b border-[#1E293B] bg-[#0F1624]/95 backdrop-blur-md px-3 sm:px-4 py-2 flex flex-wrap items-center justify-between gap-2.5 z-30">
       {/* Left: Brand Logo + Language Switcher Tabs */}
-      <div className="flex flex-wrap items-center gap-3 min-w-0">
-        <div className="flex items-center gap-2.5">
+      <div className="flex flex-wrap items-center gap-2.5 sm:gap-3 shrink-0 max-w-full">
+        <div className="flex items-center gap-2.5 shrink-0">
           <div className="relative flex items-center justify-center w-9 h-9 rounded-lg bg-cyan-500/10 border border-cyan-400/40 shadow-[0_0_15px_rgba(56,189,248,0.18)]">
             <Cpu className="w-5 h-5 text-cyan-400" />
             <ScanLine className="w-3.5 h-3.5 text-emerald-400 absolute -bottom-1 -right-1 bg-[#0B0F19] rounded-sm p-[1px]" />
           </div>
           <div className="flex flex-col">
-            <h1 className="text-base font-bold tracking-tight text-slate-100 font-mono leading-tight">
+            <h1 className="text-base font-bold tracking-tight text-slate-100 font-mono leading-tight whitespace-nowrap">
               CodeRay <span className="text-cyan-400">X-Ray</span>
             </h1>
-            <p className="text-[11px] text-slate-400 hidden xl:block leading-tight">
+            <p className="text-[11px] text-slate-400 hidden 2xl:block leading-tight whitespace-nowrap">
               Universal Execution, Memory &amp; DOM Sandbox
             </p>
           </div>
@@ -114,7 +114,7 @@ export const TopNav: React.FC<TopNavProps> = ({
                 key={lang.id}
                 type="button"
                 onClick={() => onSelectLanguage(lang.id)}
-                className={`shrink-0 px-2.5 py-1 rounded-md font-mono text-xs font-medium transition-all ${
+                className={`shrink-0 whitespace-nowrap px-2.5 py-1 rounded-md font-mono text-xs font-medium transition-all ${
                   active
                     ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-400/50 shadow-[0_0_10px_rgba(56,189,248,0.18)]'
                     : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60 border border-transparent'
@@ -129,13 +129,13 @@ export const TopNav: React.FC<TopNavProps> = ({
       </div>
 
       {/* Center: Preset Selector & Status Pill */}
-      <div className="flex items-center gap-2 flex-1 justify-end sm:justify-center min-w-[200px]">
-        <div className="relative flex-1 max-w-[240px]">
+      <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[215px] justify-start xl:justify-center">
+        <div className="relative w-full min-w-[175px] max-w-[230px] flex-1">
           <select
             aria-label="Select Preset Example"
             value={selectedPresetId}
             onChange={(e) => onSelectPreset(e.target.value)}
-            className="w-full appearance-none bg-[#0B0F19] hover:bg-[#111827] text-slate-100 text-xs font-medium pl-3 pr-8 py-1.5 rounded-lg border border-[#1E293B] focus:border-cyan-400 focus:outline-none focus:ring-1 focus:ring-cyan-400/40 transition-colors cursor-pointer"
+            className="w-full appearance-none bg-[#0B0F19] hover:bg-[#111827] text-slate-100 text-xs font-medium pl-3 pr-9 py-1.5 rounded-lg border border-[#1E293B] focus:border-cyan-400 focus:outline-none focus:ring-1 focus:ring-cyan-400/40 transition-colors cursor-pointer truncate"
           >
             {presets.map((p) => (
               <option key={p.id} value={p.id} className="bg-[#0F1624] text-slate-100">
@@ -158,24 +158,27 @@ export const TopNav: React.FC<TopNavProps> = ({
               ? 'Live Browser Sandboxed DOM: real HTML/CSS rendered inside an isolated iframe'
               : 'Deterministic Subset Interpreter: 100% client-side simulated trace'
           }
-          className={`hidden md:inline-flex items-center gap-1 px-2.5 py-1 rounded-lg font-mono text-[11px] border ${
+          className={`hidden xl:inline-flex items-center gap-1 px-2.5 py-1 rounded-lg font-mono text-[11px] border whitespace-nowrap shrink-0 ${
             langCfg.runtimeKind === 'live-sandboxed-dom'
               ? 'bg-amber-500/10 border-amber-500/35 text-amber-300'
               : 'bg-cyan-500/10 border-cyan-500/30 text-cyan-300'
           }`}
         >
           <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-          <span className="truncate max-w-[205px]">{langCfg.runtimeBadge}</span>
+          <span className="hidden 2xl:inline">{langCfg.runtimeBadge}</span>
+          <span className="2xl:hidden">
+            {langCfg.runtimeKind === 'live-sandboxed-dom' ? 'Sandboxed DOM' : 'Simulated Tracer'}
+          </span>
         </span>
 
         {/* Step / Live Status Pill */}
         {isDomMode ? (
-          <div className="hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 font-mono text-xs text-emerald-300">
-            <Sparkles className="w-3.5 h-3.5" />
+          <div className="hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 font-mono text-xs text-emerald-300 whitespace-nowrap shrink-0">
+            <Sparkles className="w-3.5 h-3.5 shrink-0" />
             <span>Live Auto-Render</span>
           </div>
         ) : (
-          <div className="hidden lg:flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-[#0B0F19] border border-[#1E293B] font-mono text-xs">
+          <div className="hidden lg:flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-[#0B0F19] border border-[#1E293B] font-mono text-xs whitespace-nowrap shrink-0">
             <span className="text-slate-400">
               Step <span className="text-cyan-300 font-semibold">{currentFrame.stepIndex + 1}</span>/
               {Math.max(1, totalFrames)}
@@ -206,18 +209,18 @@ export const TopNav: React.FC<TopNavProps> = ({
       </div>
 
       {/* Right Actions */}
-      <div className="flex items-center gap-1.5">
+      <div className="flex items-center gap-1.5 shrink-0">
         <button
           type="button"
           onClick={onToggleLearningPanel}
           title="Toggle Learn & Understand Toolkit"
-          className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition-colors ${
+          className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap shrink-0 ${
             showLearningPanel
               ? 'bg-emerald-500/20 text-emerald-300 border-emerald-400/50'
               : 'bg-[#111827] hover:bg-slate-800 text-slate-200 border-[#1E293B]'
           }`}
         >
-          <BookOpen className="w-3.5 h-3.5" />
+          <BookOpen className="w-3.5 h-3.5 shrink-0" />
           <span className="hidden sm:inline">Learn &amp; Understand</span>
         </button>
 
@@ -225,9 +228,9 @@ export const TopNav: React.FC<TopNavProps> = ({
           type="button"
           onClick={onReset}
           title="Reset execution"
-          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-[#111827] hover:bg-slate-800 text-slate-200 border border-[#1E293B] hover:border-slate-600 transition-colors"
+          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-[#111827] hover:bg-slate-800 text-slate-200 border border-[#1E293B] hover:border-slate-600 transition-colors whitespace-nowrap shrink-0"
         >
-          <RotateCcw className="w-3.5 h-3.5 text-cyan-400" />
+          <RotateCcw className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
           <span className="hidden xl:inline">Reset</span>
         </button>
 
@@ -235,9 +238,9 @@ export const TopNav: React.FC<TopNavProps> = ({
           type="button"
           onClick={onExportSnapshot}
           title="Export current execution snapshot as JSON"
-          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 hover:border-cyan-400/60 transition-colors"
+          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 hover:border-cyan-400/60 transition-colors whitespace-nowrap shrink-0"
         >
-          <Download className="w-3.5 h-3.5" />
+          <Download className="w-3.5 h-3.5 shrink-0" />
           <span className="hidden xl:inline">{exportSuccess ? 'Exported!' : 'Export'}</span>
         </button>
 
@@ -247,7 +250,7 @@ export const TopNav: React.FC<TopNavProps> = ({
           title="Settings & Runtime Info"
           aria-label="Open Settings"
           aria-expanded={settingsOpen}
-          className={`inline-flex items-center justify-center p-1.5 rounded-lg text-xs border transition-colors ${
+          className={`inline-flex items-center justify-center p-1.5 rounded-lg text-xs border transition-colors shrink-0 ${
             settingsOpen
               ? 'bg-cyan-500/20 text-cyan-300 border-cyan-400/50'
               : 'bg-[#111827] hover:bg-slate-800 text-slate-300 border-[#1E293B]'

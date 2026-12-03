@@ -134,10 +134,10 @@ export const DomBoxModelPane: React.FC<DomBoxModelPaneProps> = ({
         </div>
       )}
 
-      {/* Split View: Top Live Preview (52%), Bottom DOM Tree + CSS Box Model (48%) */}
+      {/* Split View: Top Live Preview (46%), Bottom DOM Tree + CSS Box Model (54%) */}
       <div className="flex-1 min-h-0 flex flex-col divide-y divide-[#1E293B] overflow-hidden">
         {/* Top: Live Sandboxed Preview */}
-        <div className="h-[52%] min-h-[180px] flex flex-col bg-[#0B0F19]">
+        <div className="h-[46%] min-h-[155px] flex flex-col bg-[#0B0F19]">
           <div className="shrink-0 px-3 py-1.5 border-b border-[#1E293B] bg-[#0D1320] flex items-center justify-between text-[11px] font-mono">
             <span className="inline-flex items-center gap-1.5 text-cyan-300 font-semibold">
               <Eye className="w-3.5 h-3.5" />
@@ -158,7 +158,7 @@ export const DomBoxModelPane: React.FC<DomBoxModelPaneProps> = ({
         </div>
 
         {/* Bottom: DOM Tree (left) + CSS Box Model Inspector (right) */}
-        <div className="h-[48%] min-h-[200px] grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-[#1E293B] overflow-hidden bg-[#0B0F19]">
+        <div className="h-[54%] min-h-[210px] grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-[#1E293B] overflow-hidden bg-[#0B0F19]">
           {/* Interactive Collapsible DOM Tree */}
           <div className="flex flex-col min-h-0 overflow-hidden">
             <div className="shrink-0 px-3 py-1.5 border-b border-[#1E293B] bg-[#0D1320] flex items-center justify-between text-[11px] font-mono">
@@ -201,71 +201,73 @@ export const DomBoxModelPane: React.FC<DomBoxModelPaneProps> = ({
               <span className="text-cyan-200 truncate max-w-[160px]">{metrics.selectorLabel}</span>
             </div>
 
-            <div className="flex-1 overflow-auto p-3 flex flex-col items-center justify-center gap-3">
-              {/* Nested Visual Box Model Diagram */}
-              <div className="w-full max-w-[330px] rounded-lg border border-dashed border-amber-500/70 bg-amber-500/10 p-2 font-mono text-[10px]">
-                <div className="flex items-center justify-between text-amber-300 mb-1">
-                  <span className="uppercase tracking-wider font-bold">margin</span>
-                  <span>{metrics.margin.top}</span>
-                  <span className="opacity-0">m</span>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <span className="text-amber-300 w-6 text-center">{metrics.margin.left}</span>
-
-                  {/* Border Box (Yellow) */}
-                  <div className="flex-1 rounded border border-yellow-400/75 bg-yellow-500/10 p-2">
-                    <div className="flex items-center justify-between text-yellow-300 mb-1">
-                      <span className="uppercase tracking-wider font-bold">border</span>
-                      <span>{metrics.border.top}</span>
-                      <span className="opacity-0">b</span>
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-yellow-300 w-5 text-center">{metrics.border.left}</span>
-
-                      {/* Padding Box (Green) */}
-                      <div className="flex-1 rounded border border-emerald-500/75 bg-emerald-500/10 p-2">
-                        <div className="flex items-center justify-between text-emerald-300 mb-1">
-                          <span className="uppercase tracking-wider font-bold">padding</span>
-                          <span>{metrics.padding.top}</span>
-                          <span className="opacity-0">p</span>
-                        </div>
-                        <div className="flex items-center gap-1.5">
-                          <span className="text-emerald-300 w-5 text-center">{metrics.padding.left}</span>
-
-                          {/* Content Box (Cyan) */}
-                          <div className="flex-1 rounded border border-cyan-400 bg-cyan-500/20 py-2.5 px-2 text-center">
-                            <div className="text-cyan-200 font-bold text-xs">
-                              {metrics.width} × {metrics.height}
-                            </div>
-                            <div className="text-[9px] text-cyan-300/80 uppercase">content</div>
-                          </div>
-
-                          <span className="text-emerald-300 w-5 text-center">{metrics.padding.right}</span>
-                        </div>
-                        <div className="text-center text-emerald-300 mt-1">{metrics.padding.bottom}</div>
-                      </div>
-
-                      <span className="text-yellow-300 w-5 text-center">{metrics.border.right}</span>
-                    </div>
-                    <div className="text-center text-yellow-300 mt-1">{metrics.border.bottom}</div>
+            <div className="flex-1 overflow-auto p-1.5 flex flex-col items-center">
+              <div className="w-full max-w-[330px] my-auto flex flex-col items-center gap-1">
+                {/* Nested Visual Box Model Diagram */}
+                <div className="w-full rounded-lg border border-dashed border-amber-500/70 bg-amber-500/10 p-1 font-mono text-[10px] leading-tight">
+                  <div className="flex items-center justify-between text-amber-300 mb-0.5">
+                    <span className="uppercase tracking-wider font-bold">margin</span>
+                    <span>{metrics.margin.top}</span>
+                    <span className="opacity-0">m</span>
                   </div>
+                  <div className="flex items-center gap-1">
+                    <span className="text-amber-300 w-5 text-center">{metrics.margin.left}</span>
 
-                  <span className="text-amber-300 w-6 text-center">{metrics.margin.right}</span>
+                    {/* Border Box (Yellow) */}
+                    <div className="flex-1 rounded border border-yellow-400/75 bg-yellow-500/10 p-1">
+                      <div className="flex items-center justify-between text-yellow-300 mb-0.5">
+                        <span className="uppercase tracking-wider font-bold">border</span>
+                        <span>{metrics.border.top}</span>
+                        <span className="opacity-0">b</span>
+                      </div>
+                      <div className="flex items-center gap-1">
+                        <span className="text-yellow-300 w-5 text-center">{metrics.border.left}</span>
+
+                        {/* Padding Box (Green) */}
+                        <div className="flex-1 rounded border border-emerald-500/75 bg-emerald-500/10 p-1">
+                          <div className="flex items-center justify-between text-emerald-300 mb-0.5">
+                            <span className="uppercase tracking-wider font-bold">padding</span>
+                            <span>{metrics.padding.top}</span>
+                            <span className="opacity-0">p</span>
+                          </div>
+                          <div className="flex items-center gap-1">
+                            <span className="text-emerald-300 w-5 text-center">{metrics.padding.left}</span>
+
+                            {/* Content Box (Cyan) */}
+                            <div className="flex-1 rounded border border-cyan-400 bg-cyan-500/20 py-1 px-1.5 text-center">
+                              <div className="text-cyan-200 font-bold text-[11px]">
+                                {metrics.width} × {metrics.height}
+                              </div>
+                              <div className="text-[9px] text-cyan-300/80 uppercase">content</div>
+                            </div>
+
+                            <span className="text-emerald-300 w-5 text-center">{metrics.padding.right}</span>
+                          </div>
+                          <div className="text-center text-emerald-300 mt-0.5">{metrics.padding.bottom}</div>
+                        </div>
+
+                        <span className="text-yellow-300 w-5 text-center">{metrics.border.right}</span>
+                      </div>
+                      <div className="text-center text-yellow-300 mt-0.5">{metrics.border.bottom}</div>
+                    </div>
+
+                    <span className="text-amber-300 w-5 text-center">{metrics.margin.right}</span>
+                  </div>
+                  <div className="text-center text-amber-300 mt-0.5">{metrics.margin.bottom}</div>
                 </div>
-                <div className="text-center text-amber-300 mt-1">{metrics.margin.bottom}</div>
-              </div>
 
-              {/* Computed Layout Badges */}
-              <div className="flex flex-wrap items-center justify-center gap-2 font-mono text-[10px]">
-                <span className="px-2 py-0.5 rounded bg-[#0B0F19] border border-[#1E293B] text-slate-300">
-                  display: <span className="text-cyan-300">{metrics.display}</span>
-                </span>
-                <span className="px-2 py-0.5 rounded bg-[#0B0F19] border border-[#1E293B] text-slate-300">
-                  position: <span className="text-emerald-300">{metrics.position}</span>
-                </span>
-                <span className="px-2 py-0.5 rounded bg-[#0B0F19] border border-[#1E293B] text-slate-300">
-                  box-sizing: <span className="text-amber-300">{metrics.boxSizing}</span>
-                </span>
+                {/* Computed Layout Badges */}
+                <div className="flex flex-wrap items-center justify-center gap-1 font-mono text-[9.5px]">
+                  <span className="px-1.5 py-0.5 rounded bg-[#0B0F19] border border-[#1E293B] text-slate-300 whitespace-nowrap">
+                    display: <span className="text-cyan-300">{metrics.display}</span>
+                  </span>
+                  <span className="px-1.5 py-0.5 rounded bg-[#0B0F19] border border-[#1E293B] text-slate-300 whitespace-nowrap">
+                    position: <span className="text-emerald-300">{metrics.position}</span>
+                  </span>
+                  <span className="px-1.5 py-0.5 rounded bg-[#0B0F19] border border-[#1E293B] text-slate-300 whitespace-nowrap">
+                    box-sizing: <span className="text-amber-300">{metrics.boxSizing}</span>
+                  </span>
+                </div>
               </div>
             </div>
           </div>

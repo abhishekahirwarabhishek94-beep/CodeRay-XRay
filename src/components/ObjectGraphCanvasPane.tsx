@@ -294,8 +294,8 @@ const HeapObjectCard: React.FC<{
         }`}
       />
 
-      <div className="flex items-center justify-between gap-2 mb-2.5">
-        <div className="flex items-center gap-2 min-w-0">
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
           <span
             className={`px-2 py-0.5 rounded font-mono text-[11px] font-bold border ${
               isClosure
@@ -307,7 +307,7 @@ const HeapObjectCard: React.FC<{
           >
             {obj.typeName}
           </span>
-          <span className="font-mono text-[11px] text-slate-400 truncate">{obj.label}</span>
+          <span className="font-mono text-[11px] text-slate-300">{obj.label}</span>
           {obj.isMutable !== undefined && (
             <span
               className={`px-1.5 py-0.5 rounded font-mono text-[9px] uppercase border ${
