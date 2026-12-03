@@ -1,4 +1,4 @@
-import { LanguageId, PresetSnippet, VisualizerTraceResult } from './types';
+import { LanguageId, PresetSnippet, RuntimeKind, VisualizerTraceResult } from './types';
 import { traceCppVisualizer } from './cpp/interpreter';
 import { CPP_PRESETS } from './cpp/presets';
 import { tracePythonVisualizer } from './python/interpreter';
@@ -14,6 +14,8 @@ export interface LanguageConfig {
   label: string;
   shortLabel: string;
   fileName: string;
+  runtimeKind: RuntimeKind;
+  runtimeBadge: string;
   presets: PresetSnippet[];
   trace: (source: string) => VisualizerTraceResult;
 }
@@ -24,6 +26,8 @@ export const LANGUAGES: LanguageConfig[] = [
     label: 'C / C++',
     shortLabel: 'C / C++',
     fileName: 'main.cpp',
+    runtimeKind: 'deterministic-interpreter',
+    runtimeBadge: 'Simulated C/C++ Tracer',
     presets: CPP_PRESETS,
     trace: traceCppVisualizer,
   },
@@ -32,6 +36,8 @@ export const LANGUAGES: LanguageConfig[] = [
     label: 'Python',
     shortLabel: 'Python',
     fileName: 'main.py',
+    runtimeKind: 'deterministic-interpreter',
+    runtimeBadge: 'Simulated Python Tracer',
     presets: PYTHON_PRESETS,
     trace: tracePythonVisualizer,
   },
@@ -40,6 +46,8 @@ export const LANGUAGES: LanguageConfig[] = [
     label: 'Java',
     shortLabel: 'Java',
     fileName: 'Main.java',
+    runtimeKind: 'deterministic-interpreter',
+    runtimeBadge: 'Simulated JVM Tracer',
     presets: JAVA_PRESETS,
     trace: traceJavaVisualizer,
   },
@@ -48,6 +56,8 @@ export const LANGUAGES: LanguageConfig[] = [
     label: 'JavaScript',
     shortLabel: 'JS',
     fileName: 'index.js',
+    runtimeKind: 'deterministic-interpreter',
+    runtimeBadge: 'Simulated JS Tracer',
     presets: JS_PRESETS,
     trace: traceJsVisualizer,
   },
@@ -56,6 +66,8 @@ export const LANGUAGES: LanguageConfig[] = [
     label: 'HTML / CSS',
     shortLabel: 'HTML/CSS',
     fileName: 'index.html',
+    runtimeKind: 'live-sandboxed-dom',
+    runtimeBadge: 'Live Sandboxed DOM',
     presets: HTML_CSS_PRESETS,
     trace: traceHtmlCssVisualizer,
   },

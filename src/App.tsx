@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { getLanguageConfig } from './engine';
-import { LanguageId, VisualizerFrame } from './engine/types';
+import { ExplanationLanguage, LanguageId, VisualizerFrame } from './engine/types';
 import { TopNav } from './components/TopNav';
 import { CodeEditorPane } from './components/CodeEditorPane';
 import { MemoryCanvasPane } from './components/MemoryCanvasPane';
 import { ObjectGraphCanvasPane } from './components/ObjectGraphCanvasPane';
 import { DomBoxModelPane } from './components/DomBoxModelPane';
+import { LearningPanel } from './components/learning/LearningPanel';
 
 const FALLBACK_FRAME: VisualizerFrame = {
   language: 'cpp',
@@ -35,6 +36,10 @@ export function App() {
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [playSpeedMs, setPlaySpeedMs] = useState<number>(750);
   const [exportSuccess, setExportSuccess] = useState<boolean>(false);
+
+  const [explanationLang, setExplanationLang] = useState<ExplanationLanguage>('en');
+  const [showLearningPanel, setShowLearningPanel] = useState<boolean>(true);
+  const [learningDock, setLearningDock] = useState<'right' | 'bottom'>('bottom');
 
   const langConfig = useMemo(() => getLanguageConfig(language), [language]);
   const trace = useMemo(() => langConfig.trace(code), [langConfig, code]);
@@ -92,6 +97,14 @@ export function App() {
     setIsPlaying(false);
     setStepIndex(frames.length - 1);
   }, [frames.length]);
+
+  const handleSelectStep = useCallback(
+    (idx: number) => {
+      setIsPlaying(false);
+      setStepIndex(Math.min(Math.max(0, idx), frames.length - 1));
+    },
+    [frames.length]
+  );
 
   const handleTogglePlay = useCallback(() => {
     setIsPlaying((prev) => {
@@ -192,6 +205,16 @@ export function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [language, handleStepForward, handleStepBackward, handleTogglePlay]);
 
+  const renderVisualizer = () => {
+    if (currentFrame.mode === 'raw-memory') {
+      return <MemoryCanvasPane currentFrame={currentFrame} />;
+    }
+    if (currentFrame.mode === 'object-graph') {
+      return <ObjectGraphCanvasPane currentFrame={currentFrame} />;
+    }
+    return <DomBoxModelPane code={code} domTree={currentFrame.domTree} />;
+  };
+
   return (
     <div className="h-screen w-screen flex flex-col bg-[#0B0F19] text-slate-100 overflow-hidden">
       <TopNav
@@ -205,42 +228,100 @@ export function App() {
         currentFrame={currentFrame}
         totalFrames={frames.length}
         exportSuccess={exportSuccess}
+        explanationLang={explanationLang}
+        onChangeExplanationLang={setExplanationLang}
+        showLearningPanel={showLearningPanel}
+        onToggleLearningPanel={() => setShowLearningPanel((prev) => !prev)}
+        learningDock={learningDock}
+        onChangeLearningDock={setLearningDock}
       />
 
-      <main className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
-        <div className="w-full lg:w-[40%] h-[50vh] lg:h-full min-h-0">
-          <CodeEditorPane
-            language={language}
-            code={code}
-            onChangeCode={handleCodeChange}
-            currentFrame={currentFrame}
-            stepIndex={safeStepIndex}
-            totalFrames={frames.length}
-            isPlaying={isPlaying}
-            playSpeedMs={playSpeedMs}
-            onChangeSpeedMs={setPlaySpeedMs}
-            onStepForward={handleStepForward}
-            onStepBackward={handleStepBackward}
-            onRunAll={handleRunAll}
-            onTogglePlay={handleTogglePlay}
-            onReset={handleReset}
-            onJumpToLine={handleJumpToLine}
-            parseError={trace.parseError}
-          />
+      {/* Main Responsive Workspace */}
+      <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+        {/* Top Row (or Left+Center when Learning Panel is docked right) */}
+        <div
+          className={`flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden ${
+            showLearningPanel && learningDock === 'bottom' ? 'lg:h-[58%]' : ''
+          }`}
+        >
+          {/* Left Panel: Code Editor + Output + Diagnostics */}
+          <div
+            className={`w-full min-h-0 h-[45vh] lg:h-full ${
+              showLearningPanel && learningDock === 'right'
+                ? 'lg:w-[32%]'
+                : 'lg:w-[40%]'
+            }`}
+          >
+            <CodeEditorPane
+              language={language}
+              code={code}
+              onChangeCode={handleCodeChange}
+              currentFrame={currentFrame}
+              stepIndex={safeStepIndex}
+              totalFrames={frames.length}
+              isPlaying={isPlaying}
+              playSpeedMs={playSpeedMs}
+              onChangeSpeedMs={setPlaySpeedMs}
+              onStepForward={handleStepForward}
+              onStepBackward={handleStepBackward}
+              onRunAll={handleRunAll}
+              onTogglePlay={handleTogglePlay}
+              onReset={handleReset}
+              onJumpToLine={handleJumpToLine}
+              parseError={trace.parseError}
+            />
+          </div>
+
+          {/* Center/Right Panel: Adaptive Visualizer */}
+          <div
+            className={`w-full min-h-0 h-[45vh] lg:h-full ${
+              showLearningPanel && learningDock === 'right'
+                ? 'lg:w-[38%]'
+                : 'lg:w-[60%]'
+            }`}
+          >
+            {renderVisualizer()}
+          </div>
+
+          {/* Optional Right-Docked Learning Panel */}
+          {showLearningPanel && learningDock === 'right' && (
+            <div className="w-full lg:w-[30%] h-[42vh] lg:h-full min-h-0 lg:border-l border-[#1E293B]">
+              <LearningPanel
+                code={code}
+                language={language}
+                frames={frames}
+                currentFrame={currentFrame}
+                stepIndex={safeStepIndex}
+                onSelectStep={handleSelectStep}
+                onJumpToLine={handleJumpToLine}
+                onRunAll={handleRunAll}
+                explanationLang={explanationLang}
+                onChangeExplanationLang={setExplanationLang}
+                onClose={() => setShowLearningPanel(false)}
+              />
+            </div>
+          )}
         </div>
 
-        <div className="w-full lg:w-[60%] h-[50vh] lg:h-full min-h-0">
-          {currentFrame.mode === 'raw-memory' && (
-            <MemoryCanvasPane currentFrame={currentFrame} />
-          )}
-          {currentFrame.mode === 'object-graph' && (
-            <ObjectGraphCanvasPane currentFrame={currentFrame} />
-          )}
-          {currentFrame.mode === 'dom-xray' && (
-            <DomBoxModelPane code={code} domTree={currentFrame.domTree} />
-          )}
-        </div>
-      </main>
+        {/* Bottom-Docked Learn & Understand Panel */}
+        {showLearningPanel && learningDock === 'bottom' && (
+          <div className="h-[42%] min-h-[240px] shrink-0 border-t border-[#1E293B]">
+            <LearningPanel
+              code={code}
+              language={language}
+              frames={frames}
+              currentFrame={currentFrame}
+              stepIndex={safeStepIndex}
+              onSelectStep={handleSelectStep}
+              onJumpToLine={handleJumpToLine}
+              onRunAll={handleRunAll}
+              explanationLang={explanationLang}
+              onChangeExplanationLang={setExplanationLang}
+              onClose={() => setShowLearningPanel(false)}
+            />
+          </div>
+        )}
+      </div>
     </div>
   );
 }

@@ -1,8 +1,17 @@
-import { VisualizerTraceResult } from '../types';
-import { parseHtmlDomTree } from './parser';
+import { Diagnostic, VisualizerTraceResult } from '../types';
+import { parseHtmlDomTreeWithDiagnostics } from './parser';
 
 export function traceHtmlCssVisualizer(source: string): VisualizerTraceResult {
-  const domTree = parseHtmlDomTree(source);
+  const { root, warnings } = parseHtmlDomTreeWithDiagnostics(source);
+  const diagnostics: Diagnostic[] = warnings.map((w, idx) => ({
+    id: `html_warn_${idx + 1}`,
+    line: w.line,
+    code: 'SYNTAX_ERROR',
+    severity: 'warning',
+    title: 'HTML Structure Warning',
+    message: w.message,
+  }));
+
   return {
     frames: [
       {
@@ -19,11 +28,11 @@ export function traceHtmlCssVisualizer(source: string): VisualizerTraceResult {
         arrows: [],
         stdout: [],
         stdoutText: '',
-        diagnostics: [],
-        newDiagnostics: [],
+        diagnostics,
+        newDiagnostics: diagnostics,
         halted: false,
         programFinished: true,
-        domTree,
+        domTree: root,
       },
     ],
   };

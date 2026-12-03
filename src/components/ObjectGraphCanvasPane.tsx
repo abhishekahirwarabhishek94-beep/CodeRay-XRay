@@ -303,6 +303,17 @@ const HeapObjectCard: React.FC<{
             {obj.typeName}
           </span>
           <span className="font-mono text-[11px] text-slate-400 truncate">{obj.label}</span>
+          {obj.isMutable !== undefined && (
+            <span
+              className={`px-1.5 py-0.5 rounded font-mono text-[9px] uppercase border ${
+                obj.isMutable
+                  ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
+                  : 'bg-sky-500/10 text-sky-300 border-sky-500/30'
+              }`}
+            >
+              {obj.isMutable ? 'Mutable' : 'Immutable'}
+            </span>
+          )}
         </div>
 
         <span
@@ -318,7 +329,7 @@ const HeapObjectCard: React.FC<{
         </span>
       </div>
 
-      {obj.kind === 'list' || obj.kind === 'array' ? (
+      {obj.kind === 'list' || obj.kind === 'tuple' || obj.kind === 'array' ? (
         <div className="grid grid-cols-3 sm:grid-cols-4 gap-1.5">
           {obj.entries.length === 0 ? (
             <div className="col-span-full py-2 text-center font-mono text-xs text-slate-500 italic">

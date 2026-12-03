@@ -2,6 +2,10 @@ export type LanguageId = 'cpp' | 'python' | 'java' | 'javascript' | 'htmlcss';
 
 export type VisualizerMode = 'raw-memory' | 'object-graph' | 'dom-xray';
 
+export type ExplanationLanguage = 'en' | 'hi';
+
+export type RuntimeKind = 'deterministic-interpreter' | 'live-sandboxed-dom';
+
 export type BaseType = 'int' | 'float' | 'double' | 'char' | 'bool' | 'void';
 
 export interface CppType {
@@ -95,7 +99,7 @@ export interface HeapBlock {
   allocKind?: 'new' | 'malloc' | 'calloc';
 }
 
-export type HeapObjectKind = 'list' | 'dict' | 'array' | 'object' | 'instance' | 'string' | 'closure';
+export type HeapObjectKind = 'list' | 'tuple' | 'dict' | 'array' | 'object' | 'instance' | 'string' | 'closure';
 
 export interface HeapObjectEntry {
   key: string;
@@ -113,6 +117,7 @@ export interface HeapObjectSnapshot {
   entries: HeapObjectEntry[];
   scalarPreview?: string;
   pooled?: boolean;
+  isMutable?: boolean;
   justUpdated?: boolean;
 }
 
@@ -193,3 +198,151 @@ export interface PresetSnippet {
   description: string;
   code: string;
 }
+
+// ==========================================
+// Learn & Understand / Static & Trace Analysis Types
+// ==========================================
+
+export interface LocalizedText {
+  en: string;
+  hi: string;
+}
+
+export interface LineExplanation {
+  line: number;
+  code: string;
+  category: 'declaration' | 'pointer' | 'memory' | 'function' | 'control' | 'output' | 'markup' | 'style' | 'comment' | 'other';
+  what: LocalizedText;
+  why: LocalizedText;
+  how: LocalizedText;
+  whatChanges: LocalizedText;
+}
+
+export interface BeginnerAnalogy {
+  id: string;
+  concept: string;
+  title: LocalizedText;
+  analogy: LocalizedText;
+  exampleInCode?: string;
+}
+
+export type FlowchartNodeKind = 'start' | 'input' | 'process' | 'decision' | 'output' | 'end';
+
+export interface FlowchartNode {
+  id: string;
+  kind: FlowchartNodeKind;
+  label: string;
+  line: number;
+  x: number;
+  y: number;
+}
+
+export interface FlowchartEdge {
+  id: string;
+  from: string;
+  to: string;
+  label?: string;
+  isLoopBack?: boolean;
+}
+
+export interface FlowchartGraph {
+  nodes: FlowchartNode[];
+  edges: FlowchartEdge[];
+}
+
+export interface WatchedVariable {
+  id: string;
+  name: string;
+  type: string;
+  currentValue: string;
+  previousValue: string | null;
+  changed: boolean;
+  isNew: boolean;
+  scope: string;
+  memoryInfo: string;
+}
+
+export interface CodeSummaryReport {
+  purpose: LocalizedText;
+  mainFunctions: string[];
+  inputs: string[];
+  outputs: string[];
+  importantLogic: LocalizedText[];
+  conceptsUsed: string[];
+}
+
+export interface ErrorExplanation {
+  diagnosticId: string;
+  line: number;
+  category: 'syntax' | 'runtime' | 'logical';
+  severity: DiagnosticSeverity;
+  title: string;
+  whatWentWrong: LocalizedText;
+  whereOccurred: string;
+  whyHappened: LocalizedText;
+  howToFix: LocalizedText;
+}
+
+export interface ComplexityReport {
+  timeComplexity: string;
+  spaceComplexity: string;
+  loopCount: number;
+  maxLoopDepth: number;
+  hasRecursion: boolean;
+  hasDynamicAllocation: boolean;
+  confidence: 'exact-bounded' | 'approximate';
+  reasoning: LocalizedText[];
+  disclaimer: LocalizedText;
+}
+
+export type ConceptLevel = 'Beginner' | 'Intermediate' | 'Advanced';
+
+export interface ConceptTag {
+  id: string;
+  name: string;
+  level: ConceptLevel;
+  description: LocalizedText;
+}
+
+export interface LearningPathStep {
+  level: ConceptLevel;
+  topic: string;
+  status: 'completed-in-code' | 'recommended-next' | 'upcoming';
+  reason: LocalizedText;
+}
+
+export interface QualityTip {
+  id: string;
+  line?: number;
+  category: 'readability' | 'naming' | 'organization' | 'duplication' | 'best-practice';
+  title: string;
+  suggestion: LocalizedText;
+}
+
+export interface GlossaryEntry {
+  term: string;
+  category: string;
+  shortDef: LocalizedText;
+  example: string;
+  languages: LanguageId[];
+}
+
+export interface QuizQuestion {
+  id: string;
+  kind: 'predict-output' | 'mcq' | 'concept' | 'challenge';
+  prompt: LocalizedText;
+  options?: string[];
+  correctAnswer: string;
+  hint: LocalizedText;
+  explanation: LocalizedText;
+}
+
+export interface ComparisonResult {
+  summary: LocalizedText;
+  changedLines: { lineA?: string; lineB?: string; lineNumber: number; status: 'same' | 'modified' | 'added' | 'removed' }[];
+  outputA: string;
+  outputB: string;
+  whyOutputDiffers: LocalizedText;
+  recommendation: LocalizedText;
+}
+

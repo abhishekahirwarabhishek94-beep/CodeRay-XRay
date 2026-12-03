@@ -222,6 +222,7 @@ type PyExpr =
   | { kind: 'fstring'; template: string; line: number }
   | { kind: 'ident'; name: string; line: number }
   | { kind: 'list'; items: PyExpr[]; line: number }
+  | { kind: 'tuple'; items: PyExpr[]; line: number }
   | { kind: 'dict'; entries: { key: PyExpr; value: PyExpr }[]; line: number }
   | { kind: 'unary'; op: string; operand: PyExpr; line: number }
   | { kind: 'binary'; op: string; left: PyExpr; right: PyExpr; line: number }
@@ -517,9 +518,23 @@ class PyParser {
   private parsePrimary(): PyExpr {
     const t = this.peek();
     if (this.match('(')) {
-      const inner = this.parseExpr();
+      if (this.match(')')) {
+        return { kind: 'tuple', items: [], line: t.line };
+      }
+      const first = this.parseExpr();
+      if (this.match(',')) {
+        const items: PyExpr[] = [first];
+        if (!this.check(')')) {
+          do {
+            if (this.check(')')) break;
+            items.push(this.parseExpr());
+          } while (this.match(','));
+        }
+        this.expect(')');
+        return { kind: 'tuple', items, line: t.line };
+      }
       this.expect(')');
-      return inner;
+      return first;
     }
     if (this.match('[')) {
       const items: PyExpr[] = [];
@@ -590,7 +605,7 @@ type PyVal =
 interface PyHeapObj {
   id: string;
   label: string;
-  kind: 'list' | 'dict';
+  kind: 'list' | 'tuple' | 'dict';
   listItems?: PyVal[];
   dictEntries?: { key: string; value: PyVal }[];
   justUpdated?: boolean;
@@ -702,13 +717,13 @@ class PythonTracer {
     }
   }
 
-  private allocList(items: PyVal[]): string {
+  private allocList(items: PyVal[], kind: 'list' | 'tuple' = 'list'): string {
     const seq = this.nextObjSeq++;
     const id = `pyobj_${seq}`;
     this.heapObjects.set(id, {
       id,
       label: `id: 0x${(0x1000 + seq * 16).toString(16)}`,
-      kind: 'list',
+      kind,
       listItems: items,
       justUpdated: true,
     });
@@ -763,6 +778,9 @@ class PythonTracer {
         if (obj.kind === 'list') {
           return `[${(obj.listItems ?? []).map((x) => this.formatPyVal(x)).join(', ')}]`;
         }
+        if (obj.kind === 'tuple') {
+          return `(${(obj.listItems ?? []).map((x) => this.formatPyVal(x)).join(', ')}${(obj.listItems?.length ?? 0) === 1 ? ',' : ''})`;
+        }
         return `{${(obj.dictEntries ?? []).map((e) => `'${e.key}': ${this.formatPyVal(e.value)}`).join(', ')}}`;
       }
     }
@@ -782,7 +800,9 @@ class PythonTracer {
       case 'ref': {
         const obj = this.heapObjects.get(val.objectId);
         if (!obj) return false;
-        return obj.kind === 'list' ? (obj.listItems?.length ?? 0) > 0 : (obj.dictEntries?.length ?? 0) > 0;
+        return obj.kind === 'list' || obj.kind === 'tuple'
+          ? (obj.listItems?.length ?? 0) > 0
+          : (obj.dictEntries?.length ?? 0) > 0;
       }
     }
   }
@@ -861,7 +881,7 @@ class PythonTracer {
         let items: PyVal[] = [];
         if (iterVal.kind === 'ref') {
           const obj = this.heapObjects.get(iterVal.objectId);
-          if (obj?.kind === 'list') items = [...(obj.listItems ?? [])];
+          if (obj?.kind === 'list' || obj?.kind === 'tuple') items = [...(obj.listItems ?? [])];
           else if (obj?.kind === 'dict') {
             items = (obj.dictEntries ?? []).map((e) => ({ kind: 'str', value: e.key }));
           }
@@ -916,6 +936,9 @@ class PythonTracer {
           }
           const obj = this.heapObjects.get(targetObjVal.objectId);
           if (!obj) throw new PyRuntimeError('Invalid object reference', stmt.line);
+          if (obj.kind === 'tuple') {
+            throw new PyRuntimeError("TypeError: 'tuple' object does not support item assignment (tuples are immutable)", stmt.line);
+          }
           if (obj.kind === 'list') {
             let idx = idxVal.kind === 'int' ? idxVal.value : 0;
             if (idx < 0) idx += obj.listItems!.length;
@@ -988,7 +1011,12 @@ class PythonTracer {
 
       case 'list': {
         const items = expr.items.map((it) => this.evalExpr(it));
-        return { kind: 'ref', objectId: this.allocList(items) };
+        return { kind: 'ref', objectId: this.allocList(items, 'list') };
+      }
+
+      case 'tuple': {
+        const items = expr.items.map((it) => this.evalExpr(it));
+        return { kind: 'ref', objectId: this.allocList(items, 'tuple') };
       }
 
       case 'dict': {
@@ -1031,10 +1059,10 @@ class PythonTracer {
         }
         if (target.kind === 'ref') {
           const obj = this.heapObjects.get(target.objectId);
-          if (obj?.kind === 'list' && idxVal.kind === 'int') {
+          if ((obj?.kind === 'list' || obj?.kind === 'tuple') && idxVal.kind === 'int') {
             let i = idxVal.value;
             if (i < 0) i += obj.listItems!.length;
-            if (i < 0 || i >= obj.listItems!.length) throw new PyRuntimeError('IndexError: list index out of range', expr.line);
+            if (i < 0 || i >= obj.listItems!.length) throw new PyRuntimeError(`IndexError: ${obj.kind} index out of range`, expr.line);
             return obj.listItems![i];
           }
           if (obj?.kind === 'dict') {
@@ -1112,7 +1140,7 @@ class PythonTracer {
           if (a?.kind === 'str') return { kind: 'int', value: a.value.length };
           if (a?.kind === 'ref') {
             const obj = this.heapObjects.get(a.objectId);
-            if (obj?.kind === 'list') return { kind: 'int', value: obj.listItems!.length };
+            if (obj?.kind === 'list' || obj?.kind === 'tuple') return { kind: 'int', value: obj.listItems!.length };
             if (obj?.kind === 'dict') return { kind: 'int', value: obj.dictEntries!.length };
           }
           throw new PyRuntimeError('TypeError: object has no len()', expr.line);
@@ -1214,7 +1242,7 @@ class PythonTracer {
           const key = this.formatForPrint(l);
           return { kind: 'bool', value: obj.dictEntries!.some((e) => e.key === key) };
         }
-        if (obj?.kind === 'list') {
+        if (obj?.kind === 'list' || obj?.kind === 'tuple') {
           return {
             kind: 'bool',
             value: obj.listItems!.some((it) => (this.applyBinaryOp('==', l, it, line) as { value: boolean }).value),
@@ -1272,7 +1300,7 @@ class PythonTracer {
       }
     }
     for (const obj of this.heapObjects.values()) {
-      const refs = obj.kind === 'list' ? obj.listItems ?? [] : (obj.dictEntries ?? []).map((e) => e.value);
+      const refs = obj.kind === 'list' || obj.kind === 'tuple' ? obj.listItems ?? [] : (obj.dictEntries ?? []).map((e) => e.value);
       for (const item of refs) {
         if (item.kind === 'ref' && (refCounts.get(obj.id) ?? 0) > 0) {
           refCounts.set(item.objectId, (refCounts.get(item.objectId) ?? 0) + 1);
@@ -1320,12 +1348,13 @@ class PythonTracer {
     for (const obj of this.heapObjects.values()) {
       const rc = refCounts.get(obj.id) ?? 0;
       if (rc === 0) continue; // Garbage-collected / unreferenced objects hidden
-      if (obj.kind === 'list') {
+      if (obj.kind === 'list' || obj.kind === 'tuple') {
         heapObjects.push({
           id: obj.id,
           label: obj.label,
-          typeName: `list (${obj.listItems!.length})`,
-          kind: 'list',
+          typeName: `${obj.kind} (${obj.listItems!.length})`,
+          kind: obj.kind,
+          isMutable: obj.kind === 'list',
           refCount: rc,
           justUpdated: obj.justUpdated,
           entries: obj.listItems!.map((item, idx) => ({
@@ -1341,6 +1370,7 @@ class PythonTracer {
           label: obj.label,
           typeName: `dict (${obj.dictEntries!.length})`,
           kind: 'dict',
+          isMutable: true,
           refCount: rc,
           justUpdated: obj.justUpdated,
           entries: obj.dictEntries!.map((e) => ({

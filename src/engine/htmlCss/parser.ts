@@ -38,7 +38,12 @@ function parseAttributes(rawAttrs: string): Record<string, string> {
   return attrs;
 }
 
-export function parseHtmlDomTree(source: string): DomNodeSnapshot {
+export interface HtmlParseResult {
+  root: DomNodeSnapshot;
+  warnings: { line: number; message: string }[];
+}
+
+export function parseHtmlDomTreeWithDiagnostics(source: string): HtmlParseResult {
   const root: RawNode = {
     tagName: 'body',
     attributes: {},
@@ -46,20 +51,22 @@ export function parseHtmlDomTree(source: string): DomNodeSnapshot {
     children: [],
   };
 
-  // Strip <!DOCTYPE ...> and comments
   const cleaned = source
     .replace(/<!DOCTYPE[^>]*>/gi, '')
     .replace(/<!--[\s\S]*?-->/g, '');
 
-  const stack: RawNode[] = [root];
+  const stack: { node: RawNode; line: number }[] = [{ node: root, line: 1 }];
+  const warnings: { line: number; message: string }[] = [];
   const tagRegex = /<\/?([a-zA-Z][a-zA-Z0-9-]*)([^>]*?)(\/?)>/g;
+
+  const lineAt = (idx: number) => cleaned.slice(0, idx).split('\n').length;
 
   let lastIndex = 0;
   let match: RegExpExecArray | null;
 
   while ((match = tagRegex.exec(cleaned)) !== null) {
     const textChunk = cleaned.slice(lastIndex, match.index).trim();
-    const top = stack[stack.length - 1];
+    const top = stack[stack.length - 1]?.node;
     if (textChunk && top && !SKIP_CHILDREN_ELEMENTS.has(top.tagName)) {
       top.textParts.push(textChunk.replace(/\s+/g, ' '));
     }
@@ -69,22 +76,31 @@ export function parseHtmlDomTree(source: string): DomNodeSnapshot {
     const rawAttrs = match[2] ?? '';
     const selfClosing = match[3] === '/' || VOID_ELEMENTS.has(tagName);
     const isClosing = fullTag.startsWith('</');
+    const lineNum = lineAt(match.index);
 
     if (isClosing) {
-      // Unwind matching tag if present (ignore html/head/body wrappers)
       if (tagName !== 'html' && tagName !== 'head' && tagName !== 'body') {
+        let matchedIdx = -1;
         for (let k = stack.length - 1; k >= 1; k--) {
-          if (stack[k].tagName === tagName) {
-            stack.length = k;
+          if (stack[k].node.tagName === tagName) {
+            matchedIdx = k;
             break;
           }
+        }
+        if (matchedIdx === -1) {
+          warnings.push({ line: lineNum, message: `Unexpected closing tag </${tagName}> with no matching opening tag.` });
+        } else {
+          if (matchedIdx < stack.length - 1) {
+            const unclosed = stack[stack.length - 1];
+            warnings.push({ line: unclosed.line, message: `Tag <${unclosed.node.tagName}> opened on line ${unclosed.line} was not closed before </${tagName}>.` });
+          }
+          stack.length = matchedIdx;
         }
       }
       lastIndex = tagRegex.lastIndex;
       continue;
     }
 
-    // Skip html/head wrapper tags while keeping body attributes if present
     if (tagName === 'html' || tagName === 'head') {
       lastIndex = tagRegex.lastIndex;
       continue;
@@ -104,22 +120,22 @@ export function parseHtmlDomTree(source: string): DomNodeSnapshot {
     };
 
     if (SKIP_CHILDREN_ELEMENTS.has(tagName)) {
-      // Advance past </style> or </script>
       const closeRe = new RegExp(`</${tagName}\\s*>`, 'i');
       const rest = cleaned.slice(tagRegex.lastIndex);
       const closeMatch = closeRe.exec(rest);
       if (closeMatch) {
         tagRegex.lastIndex += closeMatch.index + closeMatch[0].length;
       } else {
+        warnings.push({ line: lineNum, message: `Unclosed <${tagName}> block.` });
         tagRegex.lastIndex = cleaned.length;
       }
       lastIndex = tagRegex.lastIndex;
       continue;
     }
 
-    stack[stack.length - 1].children.push(node);
+    stack[stack.length - 1].node.children.push(node);
     if (!selfClosing) {
-      stack.push(node);
+      stack.push({ node, line: lineNum });
     }
 
     lastIndex = tagRegex.lastIndex;
@@ -127,7 +143,14 @@ export function parseHtmlDomTree(source: string): DomNodeSnapshot {
 
   const trailingText = cleaned.slice(lastIndex).trim();
   if (trailingText && stack[stack.length - 1]) {
-    stack[stack.length - 1].textParts.push(trailingText.replace(/\s+/g, ' '));
+    stack[stack.length - 1].node.textParts.push(trailingText.replace(/\s+/g, ' '));
+  }
+
+  for (let k = 1; k < stack.length; k++) {
+    warnings.push({
+      line: stack[k].line,
+      message: `Unclosed <${stack[k].node.tagName}> tag opened on line ${stack[k].line}.`,
+    });
   }
 
   const toSnapshot = (raw: RawNode, xrayId: string): DomNodeSnapshot => {
@@ -148,7 +171,11 @@ export function parseHtmlDomTree(source: string): DomNodeSnapshot {
     };
   };
 
-  return toSnapshot(root, 'root');
+  return { root: toSnapshot(root, 'root'), warnings };
+}
+
+export function parseHtmlDomTree(source: string): DomNodeSnapshot {
+  return parseHtmlDomTreeWithDiagnostics(source).root;
 }
 
 export function buildSandboxedHtmlSrcDoc(source: string): string {
