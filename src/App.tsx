@@ -153,6 +153,7 @@ export function App() {
 
   const safeStepIndex = Math.min(Math.max(0, stepIndex), frames.length - 1);
   const currentFrame = frames[safeStepIndex];
+  const prevFrame = safeStepIndex > 0 ? frames[safeStepIndex - 1] : undefined;
 
   const ensureFreshTrace = useCallback(() => {
     if (committedTrace.language === language && committedTrace.code === code) {
@@ -355,7 +356,7 @@ export function App() {
 
   const renderVisualizer = () => {
     if (currentFrame.mode === 'raw-memory') {
-      return <MemoryCanvasPane currentFrame={currentFrame} />;
+      return <MemoryCanvasPane currentFrame={currentFrame} prevFrame={prevFrame} />;
     }
     return (
       <Suspense
@@ -366,7 +367,7 @@ export function App() {
         }
       >
         {currentFrame.mode === 'object-graph' ? (
-          <ObjectGraphCanvasPane currentFrame={currentFrame} />
+          <ObjectGraphCanvasPane currentFrame={currentFrame} prevFrame={prevFrame} />
         ) : (
           <DomBoxModelPane
             code={committedTrace.language === 'htmlcss' ? committedTrace.code : code}

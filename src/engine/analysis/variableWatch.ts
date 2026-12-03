@@ -1,5 +1,7 @@
 import { HeapBlock, HeapObjectSnapshot, StackVariable, VisualizerFrame, WatchedVariable } from '../types';
 
+const MAX_WATCH_PREVIEW_ENTRIES = 12;
+
 interface FrameLookupIndex {
   stackTargetByAddress: Map<string, StackVariable>;
   heapBlockByAddress: Map<string, HeapBlock>;
@@ -31,6 +33,94 @@ function buildFrameLookupIndex(frame: VisualizerFrame): FrameLookupIndex {
   return { stackTargetByAddress, heapBlockByAddress, heapObjectById };
 }
 
+function formatBoundedArrayPreview(values: string[]): string {
+  if (values.length <= MAX_WATCH_PREVIEW_ENTRIES) {
+    return `[${values.join(', ')}]`;
+  }
+  const head = values.slice(0, MAX_WATCH_PREVIEW_ENTRIES).join(', ');
+  return `[${head}, ... +${values.length - MAX_WATCH_PREVIEW_ENTRIES} more]`;
+}
+
+function formatBoundedObjectPreview(obj: HeapObjectSnapshot): string {
+  if (obj.scalarPreview !== undefined) return obj.scalarPreview;
+  if (obj.entries.length <= MAX_WATCH_PREVIEW_ENTRIES) {
+    return obj.entries.map((e) => `${e.key}:${e.value}`).join(', ');
+  }
+  const head = obj.entries
+    .slice(0, MAX_WATCH_PREVIEW_ENTRIES)
+    .map((e) => `${e.key}:${e.value}`)
+    .join(', ');
+  return `${head}, ... +${obj.entries.length - MAX_WATCH_PREVIEW_ENTRIES} more`;
+}
+
+function findFirstChangedOverflowLabel(
+  mode: VisualizerFrame['mode'],
+  cur: StackVariable,
+  curIdx: FrameLookupIndex,
+  prevIdx?: FrameLookupIndex
+): { targetUpdated: boolean; overflowNote?: string } {
+  if (mode === 'raw-memory') {
+    if (!cur.isPointer) return { targetUpdated: false };
+    const block = curIdx.heapBlockByAddress.get(cur.value);
+    if (!block) return { targetUpdated: false };
+    const prevBlock = prevIdx?.heapBlockByAddress.get(cur.value);
+    const targetUpdated = Boolean(
+      block.justUpdated ||
+        (prevBlock && (block.status !== prevBlock.status || block.values.length !== prevBlock.values.length))
+    );
+    if (block.isArray && prevBlock && block.values.length > MAX_WATCH_PREVIEW_ENTRIES) {
+      const common = Math.min(block.values.length, prevBlock.values.length);
+      for (let i = MAX_WATCH_PREVIEW_ENTRIES; i < common; i++) {
+        if (block.values[i] !== prevBlock.values[i]) {
+          return {
+            targetUpdated: true,
+            overflowNote: ` @ [${i}]=${block.values[i]}`,
+          };
+        }
+      }
+    }
+    return { targetUpdated };
+  }
+
+  if (cur.targetObjectId) {
+    const obj = curIdx.heapObjectById.get(cur.targetObjectId);
+    if (!obj) return { targetUpdated: false };
+    const prevObj = prevIdx?.heapObjectById.get(cur.targetObjectId);
+    const targetUpdated = Boolean(
+      obj.justUpdated ||
+        (prevObj &&
+          (obj.entries !== prevObj.entries ||
+            obj.refCount !== prevObj.refCount ||
+            obj.typeName !== prevObj.typeName))
+    );
+    if (
+      prevObj &&
+      obj.entries !== prevObj.entries &&
+      obj.entries.length > MAX_WATCH_PREVIEW_ENTRIES
+    ) {
+      const common = Math.min(obj.entries.length, prevObj.entries.length);
+      for (let i = MAX_WATCH_PREVIEW_ENTRIES; i < common; i++) {
+        if (obj.entries[i].value !== prevObj.entries[i].value || obj.entries[i].key !== prevObj.entries[i].key) {
+          return {
+            targetUpdated: true,
+            overflowNote: ` @ ${obj.entries[i].key}:${obj.entries[i].value}`,
+          };
+        }
+      }
+      if (obj.entries.length > prevObj.entries.length) {
+        const last = obj.entries[obj.entries.length - 1];
+        return {
+          targetUpdated: true,
+          overflowNote: ` @ ${last.key}:${last.value}`,
+        };
+      }
+    }
+    return { targetUpdated };
+  }
+
+  return { targetUpdated: false };
+}
+
 function resolveDisplayWithTarget(
   frame: VisualizerFrame,
   index: FrameLookupIndex,
@@ -49,7 +139,9 @@ function resolveDisplayWithTarget(
       }
       const heapHit = index.heapBlockByAddress.get(baseValue);
       if (heapHit) {
-        const preview = heapHit.isArray ? `[${heapHit.values.join(', ')}]` : heapHit.values[0];
+        const preview = heapHit.isArray
+          ? formatBoundedArrayPreview(heapHit.values)
+          : heapHit.values[0];
         return {
           value: baseValue,
           mem: `${stackVar.address} -> ${baseValue} [${heapHit.status}: ${preview}]`,
@@ -77,7 +169,7 @@ function resolveDisplayWithTarget(
   if (stackVar.targetObjectId) {
     const obj = index.heapObjectById.get(stackVar.targetObjectId);
     if (obj) {
-      const preview = obj.scalarPreview ?? obj.entries.map((e) => `${e.key}:${e.value}`).join(', ');
+      const preview = formatBoundedObjectPreview(obj);
       return {
         value: `${obj.typeName} (${preview})`,
         mem: `${obj.label} · refs:${obj.refCount}`,
@@ -94,9 +186,9 @@ export function buildVariableWatch(frames: VisualizerFrame[], stepIndex: number)
   const prev = stepIndex > 0 ? frames[stepIndex - 1] : undefined;
 
   const currentIndex = buildFrameLookupIndex(current);
+  const prevIndex = prev ? buildFrameLookupIndex(prev) : undefined;
   const prevMap = new Map<string, { value: string; mem: string }>();
-  if (prev) {
-    const prevIndex = buildFrameLookupIndex(prev);
+  if (prev && prevIndex) {
     for (const sf of prev.stackFrames) {
       for (const v of sf.variables) {
         const resolved = resolveDisplayWithTarget(prev, prevIndex, v);
@@ -109,11 +201,18 @@ export function buildVariableWatch(frames: VisualizerFrame[], stepIndex: number)
   for (const sf of current.stackFrames) {
     for (const v of sf.variables) {
       const resolved = resolveDisplayWithTarget(current, currentIndex, v);
+      const { targetUpdated, overflowNote } = findFirstChangedOverflowLabel(
+        current.mode,
+        v,
+        currentIndex,
+        prevIndex
+      );
       const key = `${sf.name}::${v.name}`;
       const prevEntry = prevMap.get(key);
       const isNew = prev ? !prevEntry : true;
       const changed = Boolean(
         v.justUpdated ||
+          targetUpdated ||
           (prevEntry && (prevEntry.value !== resolved.value || prevEntry.mem !== resolved.mem))
       );
 
@@ -121,12 +220,12 @@ export function buildVariableWatch(frames: VisualizerFrame[], stepIndex: number)
         id: v.id,
         name: v.name,
         type: v.type,
-        currentValue: resolved.value,
+        currentValue: overflowNote ? `${resolved.value}${overflowNote}` : resolved.value,
         previousValue: prevEntry ? prevEntry.value : null,
         changed,
         isNew: Boolean(prev && isNew),
         scope: sf.name,
-        memoryInfo: resolved.mem,
+        memoryInfo: overflowNote ? `${resolved.mem}${overflowNote}` : resolved.mem,
       });
     }
   }

@@ -8,6 +8,7 @@ import {
   VisualizerFrame,
   VisualizerTraceResult,
 } from '../types';
+import { StdoutBuffer } from '../utils/stdoutBuffer';
 
 const MAX_STEPS = 400;
 
@@ -629,16 +630,13 @@ class JavaTracer {
   private heapObjects = new Map<string, JHeapObj>();
   private stringPool = new Map<string, string>();
   private frames: VisualizerFrame[] = [];
-  private stdoutChunks: string[] = [];
+  private stdoutBuffer = new StdoutBuffer();
   private diagnostics: Diagnostic[] = [];
 
   private nextFrameSeq = 1;
   private nextVarSeq = 1;
   private nextObjSeq = 1;
   private stepCount = 0;
-  private cachedStdoutChunkCount = -1;
-  private cachedStdoutText = '';
-  private cachedStdoutLines: string[] = [];
   private cachedDiagnosticsLen = -1;
   private cachedDiagnosticsSnapshot: Diagnostic[] = [];
 
@@ -1106,7 +1104,7 @@ class JavaTracer {
           expr.callee.target.name === 'out'
         ) {
           const text = expr.args.map((a) => this.formatPrint(this.evalExpr(a))).join('');
-          this.stdoutChunks.push(expr.callee.name === 'println' ? text + '\n' : text);
+          this.stdoutBuffer.append(expr.callee.name === 'println' ? text + '\n' : text);
           return { kind: 'prim', type: 'void', value: 0 };
         }
 
@@ -1442,17 +1440,7 @@ class JavaTracer {
       }
     }
 
-    if (this.stdoutChunks.length !== this.cachedStdoutChunkCount) {
-      if (this.stdoutChunks.length === this.cachedStdoutChunkCount + 1 && this.cachedStdoutChunkCount >= 0) {
-        this.cachedStdoutText += this.stdoutChunks[this.cachedStdoutChunkCount];
-      } else {
-        this.cachedStdoutText = this.stdoutChunks.join('');
-      }
-      this.cachedStdoutLines = Object.freeze(
-        this.cachedStdoutText ? this.cachedStdoutText.split('\n') : []
-      ) as string[];
-      this.cachedStdoutChunkCount = this.stdoutChunks.length;
-    }
+    const stdoutSnap = this.stdoutBuffer.getSnapshot();
     if (this.diagnostics.length !== this.cachedDiagnosticsLen) {
       this.cachedDiagnosticsSnapshot = Object.freeze([...this.diagnostics]) as Diagnostic[];
       this.cachedDiagnosticsLen = this.diagnostics.length;
@@ -1468,8 +1456,8 @@ class JavaTracer {
       heapBlocks: [],
       heapObjects,
       arrows,
-      stdout: this.cachedStdoutLines,
-      stdoutText: this.cachedStdoutText,
+      stdout: stdoutSnap.stdout,
+      stdoutText: stdoutSnap.stdoutText,
       diagnostics: this.cachedDiagnosticsSnapshot,
       newDiagnostics,
       halted,

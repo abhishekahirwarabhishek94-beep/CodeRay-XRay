@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   Layers,
   Boxes,
@@ -14,10 +14,15 @@ import {
   StackVariable,
   VisualizerFrame,
 } from '../engine/types';
+import {
+  computeContainerPreviewPlan,
+  DEFAULT_CONTAINER_PREVIEW_LIMIT,
+} from '../utils/containerPreview';
 import { PointerArrowsOverlay } from './PointerArrowsOverlay';
 
 interface ObjectGraphCanvasPaneProps {
   currentFrame: VisualizerFrame;
+  prevFrame?: VisualizerFrame;
 }
 
 const LANG_RUNTIME_LABELS: Record<Exclude<LanguageId, 'cpp' | 'htmlcss'>, { stack: string; heap: string }> = {
@@ -28,10 +33,19 @@ const LANG_RUNTIME_LABELS: Record<Exclude<LanguageId, 'cpp' | 'htmlcss'>, { stac
 
 export const ObjectGraphCanvasPane: React.FC<ObjectGraphCanvasPaneProps> = React.memo(({
   currentFrame,
+  prevFrame,
 }) => {
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const canvasWrapperRef = useRef<HTMLDivElement>(null);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
+
+  const prevHeapMap = useMemo(() => {
+    const prevObjs = prevFrame?.heapObjects;
+    if (!prevObjs || prevObjs.length === 0) return undefined;
+    return new Map<string, HeapObjectSnapshot>(prevObjs.map((o) => [o.id, o]));
+  }, [prevFrame?.heapObjects]);
+
+  const hintText = currentFrame.explanation || currentFrame.statementText;
 
   const langKey = (currentFrame.language === 'python' || currentFrame.language === 'java' || currentFrame.language === 'javascript'
     ? currentFrame.language
@@ -193,6 +207,8 @@ export const ObjectGraphCanvasPane: React.FC<ObjectGraphCanvasPaneProps> = React
                     <HeapObjectCard
                       key={obj.id}
                       obj={obj}
+                      prevObj={prevHeapMap?.get(obj.id)}
+                      hintText={hintText}
                       isHovered={hoveredId === obj.id}
                       onHover={setHoveredId}
                     />
@@ -263,11 +279,31 @@ const FrameVarCard: React.FC<{
 
 const HeapObjectCard: React.FC<{
   obj: HeapObjectSnapshot;
+  prevObj?: HeapObjectSnapshot;
+  hintText?: string;
   isHovered: boolean;
   onHover: (id: string | null) => void;
-}> = ({ obj, isHovered, onHover }) => {
+}> = ({ obj, prevObj, hintText, isHovered, onHover }) => {
+  const [isExpanded, setIsExpanded] = useState(false);
   const isClosure = obj.kind === 'closure';
   const isString = obj.kind === 'string';
+  const isGridKind = obj.kind === 'list' || obj.kind === 'tuple' || obj.kind === 'array';
+  const canTogglePreview = obj.entries.length > DEFAULT_CONTAINER_PREVIEW_LIMIT;
+
+  const plan = computeContainerPreviewPlan({
+    totalItems: obj.entries.length,
+    isExpanded,
+    prevItemsCount: prevObj?.entries.length,
+    getValueAt: (i) => obj.entries[i]?.value ?? '',
+    getPrevValueAt: prevObj ? (i) => prevObj.entries[i]?.value ?? '' : undefined,
+    hintText,
+    justUpdated: obj.justUpdated,
+  });
+
+  const shownEntries =
+    plan.visibleCount < obj.entries.length
+      ? obj.entries.slice(0, plan.visibleCount)
+      : obj.entries;
 
   return (
     <div
@@ -334,14 +370,14 @@ const HeapObjectCard: React.FC<{
         </span>
       </div>
 
-      {obj.kind === 'list' || obj.kind === 'tuple' || obj.kind === 'array' ? (
+      {isGridKind ? (
         <div className="grid grid-cols-3 sm:grid-cols-4 gap-1.5">
-          {obj.entries.length === 0 ? (
+          {shownEntries.length === 0 ? (
             <div className="col-span-full py-2 text-center font-mono text-xs text-slate-500 italic">
               [ empty ]
             </div>
           ) : (
-            obj.entries.map((entry) => (
+            shownEntries.map((entry) => (
               <div
                 key={entry.key}
                 className="rounded border border-emerald-500/30 bg-[#0B0F19] px-2 py-1.5 text-center font-mono"
@@ -356,12 +392,12 @@ const HeapObjectCard: React.FC<{
         </div>
       ) : (
         <div className="space-y-1">
-          {obj.entries.length === 0 ? (
+          {shownEntries.length === 0 ? (
             <div className="py-2 text-center font-mono text-xs text-slate-500 italic">
               {'{ empty }'}
             </div>
           ) : (
-            obj.entries.map((entry) => (
+            shownEntries.map((entry) => (
               <div
                 key={entry.key}
                 className="flex items-center justify-between gap-3 rounded border border-[#1E293B] bg-[#0B0F19] px-2.5 py-1.5 font-mono text-xs"
@@ -372,6 +408,45 @@ const HeapObjectCard: React.FC<{
             ))
           )}
         </div>
+      )}
+
+      {plan.overflowUpdatedIndices.length > 0 && (
+        <div className="mt-2 rounded-lg border border-cyan-500/40 bg-cyan-950/20 p-2 space-y-1.5">
+          <div className="flex items-center justify-between font-mono text-[10px] text-cyan-300">
+            <span>Updated outside preview</span>
+            {plan.extraUpdatedCount > 0 && (
+              <span className="text-cyan-400/80">+{plan.extraUpdatedCount} more</span>
+            )}
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {plan.overflowUpdatedIndices.map((idx) => {
+              const entry = obj.entries[idx];
+              if (!entry) return null;
+              return (
+                <div
+                  key={entry.key}
+                  className="rounded border border-cyan-400/50 bg-[#0B0F19] px-2 py-1 font-mono text-[11px] flex items-center gap-1.5"
+                >
+                  <span className="text-cyan-300">{entry.key}</span>
+                  <span className="text-emerald-200 font-semibold">{entry.value}</span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {canTogglePreview && (
+        <button
+          type="button"
+          onClick={() => setIsExpanded((prev) => !prev)}
+          aria-expanded={isExpanded}
+          className="mt-2 w-full py-1 px-2.5 rounded-md border border-[#1E293B] bg-[#0B0F19] hover:border-cyan-500/50 hover:text-cyan-300 text-slate-300 font-mono text-[11px] transition-colors"
+        >
+          {isExpanded
+            ? `Collapse preview (show first ${DEFAULT_CONTAINER_PREVIEW_LIMIT} of ${plan.total})`
+            : `Show all ${plan.total} items (${plan.hiddenCount} hidden)`}
+        </button>
       )}
     </div>
   );

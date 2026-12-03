@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   Layers,
   HardDrive,
@@ -11,16 +11,30 @@ import {
   CheckCircle2,
 } from 'lucide-react';
 import { ExecutionFrame, HeapBlock, StackVariable } from '../engine/types';
+import {
+  computeContainerPreviewPlan,
+  DEFAULT_CONTAINER_PREVIEW_LIMIT,
+} from '../utils/containerPreview';
 import { PointerArrowsOverlay } from './PointerArrowsOverlay';
 
 interface MemoryCanvasPaneProps {
   currentFrame: ExecutionFrame;
+  prevFrame?: ExecutionFrame;
 }
 
-export const MemoryCanvasPane: React.FC<MemoryCanvasPaneProps> = ({ currentFrame }) => {
+export const MemoryCanvasPane: React.FC<MemoryCanvasPaneProps> = ({
+  currentFrame,
+  prevFrame,
+}) => {
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const canvasWrapperRef = useRef<HTMLDivElement>(null);
   const [hoveredVarId, setHoveredVarId] = useState<string | null>(null);
+
+  const prevBlockMap = useMemo(() => {
+    const prevBlocks = prevFrame?.heapBlocks;
+    if (!prevBlocks || prevBlocks.length === 0) return undefined;
+    return new Map<string, HeapBlock>(prevBlocks.map((b) => [b.id, b]));
+  }, [prevFrame?.heapBlocks]);
 
   const fatalDiag = currentFrame.diagnostics.find((d) => d.severity === 'fatal');
   const leakDiags = currentFrame.diagnostics.filter((d) => d.code === 'MEMORY_LEAK');
@@ -247,6 +261,8 @@ export const MemoryCanvasPane: React.FC<MemoryCanvasPaneProps> = ({ currentFrame
                     <HeapBlockCard
                       key={block.id}
                       block={block}
+                      prevBlock={prevBlockMap?.get(block.id)}
+                      hintText={currentFrame.statementText}
                       isHovered={hoveredVarId === block.id}
                       onHover={setHoveredVarId}
                     />
@@ -368,14 +384,42 @@ const StackVariableCard: React.FC<StackVariableCardProps> = ({
 
 interface HeapBlockCardProps {
   block: HeapBlock;
+  prevBlock?: HeapBlock;
+  hintText?: string;
   isHovered: boolean;
   onHover: (id: string | null) => void;
 }
 
-const HeapBlockCard: React.FC<HeapBlockCardProps> = ({ block, isHovered, onHover }) => {
+const HeapBlockCard: React.FC<HeapBlockCardProps> = ({
+  block,
+  prevBlock,
+  hintText,
+  isHovered,
+  onHover,
+}) => {
+  const [isExpanded, setIsExpanded] = useState(false);
   const isAllocated = block.status === 'ALLOCATED';
   const isFreed = block.status === 'FREED';
   const isLeaked = block.status === 'LEAKED';
+  const canTogglePreview =
+    block.isArray && block.values.length > DEFAULT_CONTAINER_PREVIEW_LIMIT;
+
+  const plan = block.isArray
+    ? computeContainerPreviewPlan({
+        totalItems: block.values.length,
+        isExpanded,
+        prevItemsCount: prevBlock?.values.length,
+        getValueAt: (i) => block.values[i] ?? '',
+        getPrevValueAt: prevBlock ? (i) => prevBlock.values[i] ?? '' : undefined,
+        hintText,
+        justUpdated: block.justUpdated,
+      })
+    : null;
+
+  const shownValues =
+    plan && plan.visibleCount < block.values.length
+      ? block.values.slice(0, plan.visibleCount)
+      : block.values;
 
   return (
     <div
@@ -435,23 +479,60 @@ const HeapBlockCard: React.FC<HeapBlockCardProps> = ({ block, isHovered, onHover
 
       {/* Value Cells */}
       {block.isArray ? (
-        <div className="grid grid-cols-3 sm:grid-cols-4 gap-1.5">
-          {block.values.map((val, idx) => (
-            <div
-              key={idx}
-              className={`rounded border px-2 py-1.5 text-center font-mono ${
-                isFreed
-                  ? 'border-slate-700/70 bg-slate-900/50 text-slate-500 line-through'
-                  : isLeaked
-                    ? 'border-red-500/40 bg-red-950/30 text-red-200'
-                    : 'border-emerald-500/30 bg-[#0B0F19] text-emerald-200'
-              }`}
-            >
-              <div className="text-[9px] text-slate-500">[{idx}]</div>
-              <div className="text-xs font-semibold truncate">{val}</div>
+        <>
+          <div className="grid grid-cols-3 sm:grid-cols-4 gap-1.5">
+            {shownValues.map((val, idx) => (
+              <div
+                key={idx}
+                className={`rounded border px-2 py-1.5 text-center font-mono ${
+                  isFreed
+                    ? 'border-slate-700/70 bg-slate-900/50 text-slate-500 line-through'
+                    : isLeaked
+                      ? 'border-red-500/40 bg-red-950/30 text-red-200'
+                      : 'border-emerald-500/30 bg-[#0B0F19] text-emerald-200'
+                }`}
+              >
+                <div className="text-[9px] text-slate-500">[{idx}]</div>
+                <div className="text-xs font-semibold truncate">{val}</div>
+              </div>
+            ))}
+          </div>
+
+          {plan && plan.overflowUpdatedIndices.length > 0 && (
+            <div className="mt-2 rounded-lg border border-cyan-500/40 bg-cyan-950/20 p-2 space-y-1.5">
+              <div className="flex items-center justify-between font-mono text-[10px] text-cyan-300">
+                <span>Updated outside preview</span>
+                {plan.extraUpdatedCount > 0 && (
+                  <span className="text-cyan-400/80">+{plan.extraUpdatedCount} more</span>
+                )}
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {plan.overflowUpdatedIndices.map((idx) => (
+                  <div
+                    key={idx}
+                    className="rounded border border-cyan-400/50 bg-[#0B0F19] px-2 py-1 font-mono text-[11px] flex items-center gap-1.5"
+                  >
+                    <span className="text-cyan-300">[{idx}]</span>
+                    <span className="text-emerald-200 font-semibold">{block.values[idx]}</span>
+                  </div>
+                ))}
+              </div>
             </div>
-          ))}
-        </div>
+          )}
+
+          {canTogglePreview && plan && (
+            <button
+              type="button"
+              onClick={() => setIsExpanded((prev) => !prev)}
+              aria-expanded={isExpanded}
+              className="mt-2 w-full py-1 px-2.5 rounded-md border border-[#1E293B] bg-[#0B0F19] hover:border-cyan-500/50 hover:text-cyan-300 text-slate-300 font-mono text-[11px] transition-colors"
+            >
+              {isExpanded
+                ? `Collapse preview (show first ${DEFAULT_CONTAINER_PREVIEW_LIMIT} of ${plan.total})`
+                : `Show all ${plan.total} items (${plan.hiddenCount} hidden)`}
+            </button>
+          )}
+        </>
       ) : (
         <div
           className={`rounded-lg border px-3 py-2 flex items-center justify-between font-mono ${
