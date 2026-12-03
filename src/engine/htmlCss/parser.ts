@@ -1,4 +1,4 @@
-import { DomNodeSnapshot } from '../types';
+import { BoxModelMetrics, DomNodeSnapshot } from '../types';
 
 const VOID_ELEMENTS = new Set([
   'area',
@@ -57,6 +57,7 @@ export function parseHtmlDomTreeWithDiagnostics(source: string): HtmlParseResult
 
   const stack: { node: RawNode; line: number }[] = [{ node: root, line: 1 }];
   const warnings: { line: number; message: string }[] = [];
+  const seenIds = new Map<string, number>();
   const tagRegex = /<\/?([a-zA-Z][a-zA-Z0-9-]*)([^>]*?)(\/?)>/g;
 
   const lineAt = (idx: number) => cleaned.slice(0, idx).split('\n').length;
@@ -112,6 +113,17 @@ export function parseHtmlDomTreeWithDiagnostics(source: string): HtmlParseResult
     }
 
     const attrs = parseAttributes(rawAttrs);
+    if (attrs.id) {
+      const firstSeenLine = seenIds.get(attrs.id);
+      if (firstSeenLine !== undefined) {
+        warnings.push({
+          line: lineNum,
+          message: `Duplicate id="${attrs.id}" on <${tagName}> (already declared on line ${firstSeenLine}). Element IDs should be unique in HTML.`,
+        });
+      } else {
+        seenIds.set(attrs.id, lineNum);
+      }
+    }
     const node: RawNode = {
       tagName,
       attributes: attrs,
@@ -290,6 +302,9 @@ export function buildSandboxedHtmlSrcDoc(source: string): string {
         overlay.style.display = 'none';
         return;
       }
+      if (typeof e.data.xrayId !== 'string' || !/^root(\\.\\d+){0,20}$/.test(e.data.xrayId)) {
+        return;
+      }
       const el = document.querySelector('[data-xray-id="' + e.data.xrayId + '"]');
       inspectElement(el, true);
     }
@@ -349,4 +364,94 @@ ${source}
 ${inspectorScript}
 </body>
 </html>`;
+}
+
+export type ParsedSandboxMessage =
+  | { type: 'XRAY_NODE_CLICKED'; xrayId: string }
+  | { type: 'XRAY_METRICS'; metrics: BoxModelMetrics };
+
+const SAFE_XRAY_ID_RE = /^root(\.\d+){0,20}$/;
+
+function parseEdgeSizes(
+  raw: unknown
+): { top: number; right: number; bottom: number; left: number } | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  const top = obj.top;
+  const right = obj.right;
+  const bottom = obj.bottom;
+  const left = obj.left;
+  if (
+    typeof top !== 'number' ||
+    !Number.isFinite(top) ||
+    typeof right !== 'number' ||
+    !Number.isFinite(right) ||
+    typeof bottom !== 'number' ||
+    !Number.isFinite(bottom) ||
+    typeof left !== 'number' ||
+    !Number.isFinite(left)
+  ) {
+    return null;
+  }
+  return { top, right, bottom, left };
+}
+
+/**
+ * Validates postMessage payloads coming from the sandboxed HTML/CSS iframe.
+ * Returns null for any malformed, unexpected, or out-of-schema payload.
+ */
+export function parseSandboxMessage(data: unknown): ParsedSandboxMessage | null {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
+  const msg = data as Record<string, unknown>;
+
+  if (msg.type === 'XRAY_NODE_CLICKED') {
+    if (typeof msg.xrayId !== 'string' || !SAFE_XRAY_ID_RE.test(msg.xrayId)) return null;
+    return { type: 'XRAY_NODE_CLICKED', xrayId: msg.xrayId };
+  }
+
+  if (msg.type === 'XRAY_METRICS') {
+    const raw = msg.metrics;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const m = raw as Record<string, unknown>;
+    if (typeof m.xrayId !== 'string' || !SAFE_XRAY_ID_RE.test(m.xrayId)) return null;
+    if (typeof m.tagName !== 'string' || !/^[a-z0-9-]{1,32}$/i.test(m.tagName)) return null;
+    if (typeof m.selectorLabel !== 'string' || m.selectorLabel.length > 160) return null;
+    if (typeof m.width !== 'number' || !Number.isFinite(m.width) || m.width < 0) return null;
+    if (typeof m.height !== 'number' || !Number.isFinite(m.height) || m.height < 0) return null;
+
+    const margin = parseEdgeSizes(m.margin);
+    const border = parseEdgeSizes(m.border);
+    const padding = parseEdgeSizes(m.padding);
+    if (!margin || !border || !padding) return null;
+
+    if (
+      typeof m.display !== 'string' ||
+      m.display.length > 48 ||
+      typeof m.position !== 'string' ||
+      m.position.length > 48 ||
+      typeof m.boxSizing !== 'string' ||
+      m.boxSizing.length > 48
+    ) {
+      return null;
+    }
+
+    return {
+      type: 'XRAY_METRICS',
+      metrics: {
+        xrayId: m.xrayId,
+        tagName: m.tagName,
+        selectorLabel: m.selectorLabel,
+        width: m.width,
+        height: m.height,
+        margin,
+        border,
+        padding,
+        display: m.display,
+        position: m.position,
+        boxSizing: m.boxSizing,
+      },
+    };
+  }
+
+  return null;
 }

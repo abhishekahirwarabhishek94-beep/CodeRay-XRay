@@ -909,22 +909,34 @@ class PythonTracer {
         this.clearUpdateFlags();
         let rhs = this.evalExpr(stmt.value);
         if (stmt.target.kind === 'ident') {
+          const prevBinding = this.lookupVar(stmt.target.name);
           if (stmt.op !== '=') {
-            const cur = this.lookupVar(stmt.target.name);
-            if (!cur) throw new PyRuntimeError(`NameError: name '${stmt.target.name}' is not defined`, stmt.line);
-            rhs = this.applyBinaryOp(stmt.op.slice(0, -1), cur.value, rhs, stmt.line);
+            if (!prevBinding) throw new PyRuntimeError(`NameError: name '${stmt.target.name}' is not defined`, stmt.line);
+            rhs = this.applyBinaryOp(stmt.op.slice(0, -1), prevBinding.value, rhs, stmt.line);
           }
           this.setVar(stmt.target.name, rhs);
-          this.recordSnapshot(
-            stmt.line,
-            rhs.kind === 'ref'
-              ? `Bound '${stmt.target.name}' to heap ${this.heapObjects.get(rhs.objectId)?.kind} (${this.heapObjects.get(rhs.objectId)?.label}).`
-              : `Assigned '${stmt.target.name}' = ${this.formatPyVal(rhs)}.`,
-            [],
-            false,
-            undefined,
-            false
-          );
+
+          let assignMsg: string;
+          if (rhs.kind === 'ref') {
+            const obj = this.heapObjects.get(rhs.objectId);
+            const isMutableContainer = obj?.kind === 'list' || obj?.kind === 'dict';
+            let aliasCount = 0;
+            for (const f of this.stackFrames) {
+              for (const v of f.vars.values()) {
+                if (v.value.kind === 'ref' && v.value.objectId === rhs.objectId) aliasCount++;
+              }
+            }
+            if (aliasCount > 1) {
+              assignMsg = `Aliased '${stmt.target.name}' to shared ${isMutableContainer ? 'mutable' : 'immutable'} ${obj?.kind} ${obj?.label} (${aliasCount} references).`;
+            } else {
+              assignMsg = `Bound '${stmt.target.name}' to ${isMutableContainer ? 'mutable' : 'immutable'} heap ${obj?.kind} (${obj?.label}).`;
+            }
+          } else {
+            const action = prevBinding ? 'Rebound' : 'Bound';
+            assignMsg = `${action} '${stmt.target.name}' = ${this.formatPyVal(rhs)} (immutable ${rhs.kind}).`;
+          }
+
+          this.recordSnapshot(stmt.line, assignMsg, [], false, undefined, false);
           return;
         }
 

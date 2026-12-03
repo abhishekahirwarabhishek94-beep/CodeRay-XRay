@@ -305,15 +305,22 @@ export const CodeEditorPane: React.FC<CodeEditorPaneProps> = ({
             aria-label={`${langCfg.label} Source Code Editor`}
             className="code-editor-layer absolute inset-0 w-full h-full resize-none bg-transparent text-transparent caret-cyan-300 px-3 py-3 pl-[calc(0.75rem+4px)] focus:outline-none overflow-auto selection:bg-cyan-500/30"
           />
+          {code.trim().length === 0 && (
+            <div className="pointer-events-none absolute top-3 left-4 text-xs font-mono text-slate-600">
+              Write {langCfg.label} code here or choose a curated preset above...
+            </div>
+          )}
         </div>
       </div>
 
       {/* Bottom Mini-Panel: Standard Output & Diagnostic Log */}
       <div className="shrink-0 h-52 border-t border-[#1E293B] bg-[#0F1624] flex flex-col">
         <div className="shrink-0 px-3 py-1.5 border-b border-[#1E293B] flex items-center justify-between bg-[#0D1320]">
-          <div className="flex items-center gap-1.5">
+          <div role="tablist" aria-label="Telemetry View" className="flex items-center gap-1.5">
             <button
               type="button"
+              role="tab"
+              aria-selected={bottomTab === 'both'}
               onClick={() => setBottomTab('both')}
               className={`px-2 py-0.5 rounded text-[11px] font-medium transition-colors ${
                 bottomTab === 'both'
@@ -325,6 +332,8 @@ export const CodeEditorPane: React.FC<CodeEditorPaneProps> = ({
             </button>
             <button
               type="button"
+              role="tab"
+              aria-selected={bottomTab === 'cout'}
               onClick={() => setBottomTab('cout')}
               className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[11px] font-medium transition-colors ${
                 bottomTab === 'cout'
@@ -337,6 +346,8 @@ export const CodeEditorPane: React.FC<CodeEditorPaneProps> = ({
             </button>
             <button
               type="button"
+              role="tab"
+              aria-selected={bottomTab === 'diagnostics'}
               onClick={() => setBottomTab('diagnostics')}
               className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[11px] font-medium transition-colors ${
                 bottomTab === 'diagnostics'

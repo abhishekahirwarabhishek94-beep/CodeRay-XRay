@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { HelpCircle, CheckCircle2, XCircle, Trophy, Target, Lock, RotateCcw } from 'lucide-react';
 import { ConceptLevel, ExplanationLanguage, LanguageId, VisualizerFrame } from '../../engine/types';
 import {
@@ -39,7 +39,10 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
   explanationLang,
   onRunAll,
 }) => {
-  const questions = generateLearningQuestions(code, language, frames);
+  const questions = useMemo(
+    () => generateLearningQuestions(code, language, frames),
+    [code, language, frames]
+  );
   const isHi = explanationLang === 'hi';
 
   const [subTab, setSubTab] = useState<'both' | 'predictor' | 'quiz'>('both');

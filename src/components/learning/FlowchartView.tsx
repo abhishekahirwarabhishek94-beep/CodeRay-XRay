@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { GitCommitHorizontal } from 'lucide-react';
 import { FlowchartNode, LanguageId } from '../../engine/types';
 import { buildFlowchart } from '../../engine/analysis/flowchartBuilder';
@@ -16,9 +16,12 @@ export const FlowchartView: React.FC<FlowchartViewProps> = ({
   activeLine,
   onJumpToLine,
 }) => {
-  const graph = buildFlowchart(code, language);
+  const graph = useMemo(() => buildFlowchart(code, language), [code, language]);
   const svgHeight = Math.max(260, graph.nodes.length * 76 + 40);
-  const nodeMap = new Map<string, FlowchartNode>(graph.nodes.map((n) => [n.id, n]));
+  const nodeMap = useMemo(
+    () => new Map<string, FlowchartNode>(graph.nodes.map((n) => [n.id, n])),
+    [graph.nodes]
+  );
   const activeNode = graph.nodes.find(
     (n) => n.line === activeLine && n.kind !== 'start' && n.kind !== 'end'
   );

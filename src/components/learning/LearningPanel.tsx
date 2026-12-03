@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { Suspense, lazy, useState } from 'react';
 import {
   BookOpen,
   History,
@@ -8,18 +8,32 @@ import {
   GitCompare,
   Languages,
   ChevronDown,
+  ShieldCheck,
 } from 'lucide-react';
 import {
   ExplanationLanguage,
   LanguageId,
   VisualizerFrame,
 } from '../../engine/types';
-import { DryRunTimeline } from './DryRunTimeline';
-import { LineAndConceptView } from './LineAndConceptView';
-import { FlowchartView } from './FlowchartView';
-import { InsightsAndErrorsView } from './InsightsAndErrorsView';
-import { PracticeView } from './PracticeView';
-import { CompareCodeView } from './CompareCodeView';
+
+const DryRunTimeline = lazy(() =>
+  import('./DryRunTimeline').then((m) => ({ default: m.DryRunTimeline }))
+);
+const LineAndConceptView = lazy(() =>
+  import('./LineAndConceptView').then((m) => ({ default: m.LineAndConceptView }))
+);
+const FlowchartView = lazy(() =>
+  import('./FlowchartView').then((m) => ({ default: m.FlowchartView }))
+);
+const InsightsAndErrorsView = lazy(() =>
+  import('./InsightsAndErrorsView').then((m) => ({ default: m.InsightsAndErrorsView }))
+);
+const PracticeView = lazy(() =>
+  import('./PracticeView').then((m) => ({ default: m.PracticeView }))
+);
+const CompareCodeView = lazy(() =>
+  import('./CompareCodeView').then((m) => ({ default: m.CompareCodeView }))
+);
 
 type LearningTabId =
   | 'dry-run'
@@ -80,7 +94,11 @@ export const LearningPanel: React.FC<LearningPanelProps> = ({
     >
       {/* Header & Tabs */}
       <div className="shrink-0 px-3 py-2 border-b border-[#1E293B] bg-[#0D1320] flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div
+          role="tablist"
+          aria-label="Learning Toolkit Tabs"
+          className="flex flex-wrap items-center gap-1.5"
+        >
           <span className="font-mono text-xs font-bold text-emerald-300 mr-1.5 flex items-center gap-1.5">
             <BookOpen className="w-4 h-4" />
             Learn &amp; Understand
@@ -92,6 +110,8 @@ export const LearningPanel: React.FC<LearningPanelProps> = ({
               <button
                 key={tab.id}
                 type="button"
+                role="tab"
+                aria-selected={active}
                 onClick={() => setActiveTab(tab.id)}
                 className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors border ${
                   active
@@ -107,6 +127,14 @@ export const LearningPanel: React.FC<LearningPanelProps> = ({
         </div>
 
         <div className="flex items-center gap-2">
+          <span
+            title="Deterministic client-side AST and execution-trace analysis (zero API keys)"
+            className="hidden md:inline-flex items-center gap-1 px-2 py-0.5 rounded font-mono text-[10px] bg-emerald-500/10 text-emerald-300 border border-emerald-500/30"
+          >
+            <ShieldCheck className="w-3 h-3" />
+            Static Analysis
+          </span>
+
           <button
             type="button"
             onClick={() => onChangeExplanationLang(explanationLang === 'en' ? 'hi' : 'en')}
@@ -131,62 +159,70 @@ export const LearningPanel: React.FC<LearningPanelProps> = ({
       </div>
 
       {/* Tab Body */}
-      <div className="flex-1 min-h-0 p-3 overflow-hidden">
-        {activeTab === 'dry-run' && (
-          <DryRunTimeline
-            frames={frames}
-            stepIndex={stepIndex}
-            onSelectStep={onSelectStep}
-            onStepBackward={onStepBackward}
-            onStepForward={onStepForward}
-            onReset={onReset}
-            explanationLang={explanationLang}
-          />
-        )}
-        {activeTab === 'explain' && (
-          <LineAndConceptView
-            code={code}
-            language={language}
-            frames={frames}
-            stepIndex={stepIndex}
-            currentFrame={currentFrame}
-            explanationLang={explanationLang}
-            onJumpToLine={onJumpToLine}
-          />
-        )}
-        {activeTab === 'flowchart' && (
-          <FlowchartView
-            code={code}
-            language={language}
-            activeLine={currentFrame.line}
-            onJumpToLine={onJumpToLine}
-          />
-        )}
-        {activeTab === 'insights' && (
-          <InsightsAndErrorsView
-            code={code}
-            language={language}
-            frames={frames}
-            currentFrame={currentFrame}
-            explanationLang={explanationLang}
-          />
-        )}
-        {activeTab === 'practice' && (
-          <PracticeView
-            code={code}
-            language={language}
-            frames={frames}
-            explanationLang={explanationLang}
-            onRunAll={onRunAll}
-          />
-        )}
-        {activeTab === 'compare' && (
-          <CompareCodeView
-            editorCode={code}
-            language={language}
-            explanationLang={explanationLang}
-          />
-        )}
+      <div className="flex-1 min-h-0 p-3 overflow-hidden" role="tabpanel">
+        <Suspense
+          fallback={
+            <div className="h-full flex items-center justify-center font-mono text-xs text-slate-400">
+              Loading module...
+            </div>
+          }
+        >
+          {activeTab === 'dry-run' && (
+            <DryRunTimeline
+              frames={frames}
+              stepIndex={stepIndex}
+              onSelectStep={onSelectStep}
+              onStepBackward={onStepBackward}
+              onStepForward={onStepForward}
+              onReset={onReset}
+              explanationLang={explanationLang}
+            />
+          )}
+          {activeTab === 'explain' && (
+            <LineAndConceptView
+              code={code}
+              language={language}
+              frames={frames}
+              stepIndex={stepIndex}
+              currentFrame={currentFrame}
+              explanationLang={explanationLang}
+              onJumpToLine={onJumpToLine}
+            />
+          )}
+          {activeTab === 'flowchart' && (
+            <FlowchartView
+              code={code}
+              language={language}
+              activeLine={currentFrame.line}
+              onJumpToLine={onJumpToLine}
+            />
+          )}
+          {activeTab === 'insights' && (
+            <InsightsAndErrorsView
+              code={code}
+              language={language}
+              frames={frames}
+              currentFrame={currentFrame}
+              explanationLang={explanationLang}
+            />
+          )}
+          {activeTab === 'practice' && (
+            <PracticeView
+              code={code}
+              language={language}
+              frames={frames}
+              explanationLang={explanationLang}
+              onRunAll={onRunAll}
+            />
+          )}
+          {activeTab === 'compare' && (
+            <CompareCodeView
+              editorCode={code}
+              language={language}
+              explanationLang={explanationLang}
+            />
+          )}
+        </Suspense>
       </div>
     </section>
   );

@@ -1,13 +1,27 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { BookOpen, ChevronUp } from 'lucide-react';
 import { getLanguageConfig } from './engine';
 import { ExplanationLanguage, LanguageId, VisualizerFrame } from './engine/types';
+import { loadSandboxPreferences, saveSandboxPreference } from './utils/settingsStorage';
 import { TopNav } from './components/TopNav';
 import { CodeEditorPane } from './components/CodeEditorPane';
 import { MemoryCanvasPane } from './components/MemoryCanvasPane';
-import { ObjectGraphCanvasPane } from './components/ObjectGraphCanvasPane';
-import { DomBoxModelPane } from './components/DomBoxModelPane';
-import { LearningPanel } from './components/learning/LearningPanel';
+
+const ObjectGraphCanvasPane = lazy(() =>
+  import('./components/ObjectGraphCanvasPane').then((m) => ({
+    default: m.ObjectGraphCanvasPane,
+  }))
+);
+const DomBoxModelPane = lazy(() =>
+  import('./components/DomBoxModelPane').then((m) => ({
+    default: m.DomBoxModelPane,
+  }))
+);
+const LearningPanel = lazy(() =>
+  import('./components/learning/LearningPanel').then((m) => ({
+    default: m.LearningPanel,
+  }))
+);
 
 const FALLBACK_FRAME: VisualizerFrame = {
   language: 'cpp',
@@ -38,9 +52,32 @@ export function App() {
   const [playSpeedMs, setPlaySpeedMs] = useState<number>(750);
   const [exportSuccess, setExportSuccess] = useState<boolean>(false);
 
-  const [explanationLang, setExplanationLang] = useState<ExplanationLanguage>('en');
+  const initialPrefs = useMemo(() => loadSandboxPreferences(), []);
+  const [explanationLang, setExplanationLang] = useState<ExplanationLanguage>(
+    initialPrefs.explanationLang
+  );
   const [showLearningPanel, setShowLearningPanel] = useState<boolean>(true);
-  const [learningDock, setLearningDock] = useState<'right' | 'bottom'>('bottom');
+  const [learningDock, setLearningDock] = useState<'right' | 'bottom'>(
+    initialPrefs.learningDock
+  );
+  const [aiAssistEnabled, setAiAssistEnabled] = useState<boolean>(
+    initialPrefs.aiAssistEnabled
+  );
+
+  const handleChangeExplanationLang = useCallback((lang: ExplanationLanguage) => {
+    setExplanationLang(lang);
+    saveSandboxPreference('explanationLang', lang);
+  }, []);
+
+  const handleChangeLearningDock = useCallback((dock: 'right' | 'bottom') => {
+    setLearningDock(dock);
+    saveSandboxPreference('learningDock', dock);
+  }, []);
+
+  const handleChangeAiAssistEnabled = useCallback((enabled: boolean) => {
+    setAiAssistEnabled(enabled);
+    saveSandboxPreference('aiAssistEnabled', enabled);
+  }, []);
 
   const langConfig = useMemo(() => getLanguageConfig(language), [language]);
   const trace = useMemo(() => langConfig.trace(code), [langConfig, code]);
@@ -210,14 +247,29 @@ export function App() {
     if (currentFrame.mode === 'raw-memory') {
       return <MemoryCanvasPane currentFrame={currentFrame} />;
     }
-    if (currentFrame.mode === 'object-graph') {
-      return <ObjectGraphCanvasPane currentFrame={currentFrame} />;
-    }
-    return <DomBoxModelPane code={code} domTree={currentFrame.domTree} />;
+    return (
+      <Suspense
+        fallback={
+          <div className="h-full flex items-center justify-center bg-[#0B0F19] font-mono text-xs text-slate-400">
+            Loading visualizer...
+          </div>
+        }
+      >
+        {currentFrame.mode === 'object-graph' ? (
+          <ObjectGraphCanvasPane currentFrame={currentFrame} />
+        ) : (
+          <DomBoxModelPane
+            code={code}
+            domTree={currentFrame.domTree}
+            diagnostics={currentFrame.diagnostics}
+          />
+        )}
+      </Suspense>
+    );
   };
 
   return (
-    <div className="min-h-screen lg:h-screen w-screen flex flex-col bg-[#0B0F19] text-slate-100 lg:overflow-hidden">
+    <div className="min-h-screen lg:h-screen w-full flex flex-col bg-[#0B0F19] text-slate-100 overflow-x-hidden lg:overflow-hidden">
       <TopNav
         language={language}
         onSelectLanguage={handleSelectLanguage}
@@ -230,11 +282,13 @@ export function App() {
         totalFrames={frames.length}
         exportSuccess={exportSuccess}
         explanationLang={explanationLang}
-        onChangeExplanationLang={setExplanationLang}
+        onChangeExplanationLang={handleChangeExplanationLang}
         showLearningPanel={showLearningPanel}
         onToggleLearningPanel={() => setShowLearningPanel((prev) => !prev)}
         learningDock={learningDock}
-        onChangeLearningDock={setLearningDock}
+        onChangeLearningDock={handleChangeLearningDock}
+        aiAssistEnabled={aiAssistEnabled}
+        onChangeAiAssistEnabled={handleChangeAiAssistEnabled}
       />
 
       {/* Main Responsive Workspace */}
@@ -286,22 +340,30 @@ export function App() {
           {/* Optional Right-Docked Learning Panel */}
           {showLearningPanel && learningDock === 'right' && (
             <div className="w-full lg:w-[30%] h-[420px] lg:h-full min-h-0 lg:border-l border-[#1E293B]">
-              <LearningPanel
-                code={code}
-                language={language}
-                frames={frames}
-                currentFrame={currentFrame}
-                stepIndex={safeStepIndex}
-                onSelectStep={handleSelectStep}
-                onStepBackward={handleStepBackward}
-                onStepForward={handleStepForward}
-                onReset={handleReset}
-                onJumpToLine={handleJumpToLine}
-                onRunAll={handleRunAll}
-                explanationLang={explanationLang}
-                onChangeExplanationLang={setExplanationLang}
-                onClose={() => setShowLearningPanel(false)}
-              />
+              <Suspense
+                fallback={
+                  <div className="h-full flex items-center justify-center bg-[#0F1624] font-mono text-xs text-slate-400">
+                    Loading Learn &amp; Understand...
+                  </div>
+                }
+              >
+                <LearningPanel
+                  code={code}
+                  language={language}
+                  frames={frames}
+                  currentFrame={currentFrame}
+                  stepIndex={safeStepIndex}
+                  onSelectStep={handleSelectStep}
+                  onStepBackward={handleStepBackward}
+                  onStepForward={handleStepForward}
+                  onReset={handleReset}
+                  onJumpToLine={handleJumpToLine}
+                  onRunAll={handleRunAll}
+                  explanationLang={explanationLang}
+                  onChangeExplanationLang={handleChangeExplanationLang}
+                  onClose={() => setShowLearningPanel(false)}
+                />
+              </Suspense>
             </div>
           )}
         </div>
@@ -310,22 +372,30 @@ export function App() {
         {showLearningPanel ? (
           learningDock === 'bottom' && (
             <div className="h-[420px] lg:h-[42%] min-h-[240px] shrink-0 border-t border-[#1E293B]">
-              <LearningPanel
-                code={code}
-                language={language}
-                frames={frames}
-                currentFrame={currentFrame}
-                stepIndex={safeStepIndex}
-                onSelectStep={handleSelectStep}
-                onStepBackward={handleStepBackward}
-                onStepForward={handleStepForward}
-                onReset={handleReset}
-                onJumpToLine={handleJumpToLine}
-                onRunAll={handleRunAll}
-                explanationLang={explanationLang}
-                onChangeExplanationLang={setExplanationLang}
-                onClose={() => setShowLearningPanel(false)}
-              />
+              <Suspense
+                fallback={
+                  <div className="h-full flex items-center justify-center bg-[#0F1624] font-mono text-xs text-slate-400">
+                    Loading Learn &amp; Understand...
+                  </div>
+                }
+              >
+                <LearningPanel
+                  code={code}
+                  language={language}
+                  frames={frames}
+                  currentFrame={currentFrame}
+                  stepIndex={safeStepIndex}
+                  onSelectStep={handleSelectStep}
+                  onStepBackward={handleStepBackward}
+                  onStepForward={handleStepForward}
+                  onReset={handleReset}
+                  onJumpToLine={handleJumpToLine}
+                  onRunAll={handleRunAll}
+                  explanationLang={explanationLang}
+                  onChangeExplanationLang={handleChangeExplanationLang}
+                  onClose={() => setShowLearningPanel(false)}
+                />
+              </Suspense>
             </div>
           )
         ) : (

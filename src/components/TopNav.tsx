@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Cpu,
   Download,
@@ -13,6 +13,7 @@ import {
   BookOpen,
   X,
   ShieldCheck,
+  Bot,
 } from 'lucide-react';
 import {
   ExplanationLanguage,
@@ -39,6 +40,8 @@ interface TopNavProps {
   onToggleLearningPanel: () => void;
   learningDock: 'right' | 'bottom';
   onChangeLearningDock: (dock: 'right' | 'bottom') => void;
+  aiAssistEnabled: boolean;
+  onChangeAiAssistEnabled: (enabled: boolean) => void;
 }
 
 export const TopNav: React.FC<TopNavProps> = ({
@@ -58,8 +61,21 @@ export const TopNav: React.FC<TopNavProps> = ({
   onToggleLearningPanel,
   learningDock,
   onChangeLearningDock,
+  aiAssistEnabled,
+  onChangeAiAssistEnabled,
 }) => {
   const [settingsOpen, setSettingsOpen] = useState(false);
+
+  useEffect(() => {
+    if (!settingsOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setSettingsOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [settingsOpen]);
 
   const langCfg = getLanguageConfig(language);
   const hasFatal = currentFrame.halted;
@@ -139,17 +155,17 @@ export const TopNav: React.FC<TopNavProps> = ({
         <span
           title={
             langCfg.runtimeKind === 'live-sandboxed-dom'
-              ? 'Real browser rendering inside a sandboxed iframe'
-              : 'Deterministic client-side subset execution tracer'
+              ? 'Live Browser Sandboxed DOM: real HTML/CSS rendered inside an isolated iframe'
+              : 'Deterministic Subset Interpreter: 100% client-side simulated trace'
           }
-          className={`hidden 2xl:inline-flex items-center gap-1 px-2.5 py-1 rounded-lg font-mono text-[11px] border ${
+          className={`hidden xl:inline-flex items-center gap-1 px-2.5 py-1 rounded-lg font-mono text-[11px] border ${
             langCfg.runtimeKind === 'live-sandboxed-dom'
-              ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
-              : 'bg-sky-500/10 border-sky-500/30 text-sky-300'
+              ? 'bg-amber-500/10 border-amber-500/35 text-amber-300'
+              : 'bg-cyan-500/10 border-cyan-500/30 text-cyan-300'
           }`}
         >
-          <ShieldCheck className="w-3.5 h-3.5" />
-          {langCfg.runtimeBadge}
+          <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+          <span className="truncate max-w-[205px]">{langCfg.runtimeBadge}</span>
         </span>
 
         {/* Step / Live Status Pill */}
@@ -230,6 +246,7 @@ export const TopNav: React.FC<TopNavProps> = ({
           onClick={() => setSettingsOpen((prev) => !prev)}
           title="Settings & Runtime Info"
           aria-label="Open Settings"
+          aria-expanded={settingsOpen}
           className={`inline-flex items-center justify-center p-1.5 rounded-lg text-xs border transition-colors ${
             settingsOpen
               ? 'bg-cyan-500/20 text-cyan-300 border-cyan-400/50'
@@ -242,7 +259,11 @@ export const TopNav: React.FC<TopNavProps> = ({
 
       {/* Settings Popover */}
       {settingsOpen && (
-        <div className="absolute right-4 top-14 w-80 rounded-xl border border-[#1E293B] bg-[#0F1624] shadow-2xl p-4 z-50 space-y-3.5">
+        <div
+          role="dialog"
+          aria-label="Sandbox Settings"
+          className="absolute right-2 sm:right-4 top-14 w-[min(22rem,calc(100vw-1rem))] rounded-xl border border-[#1E293B] bg-[#0F1624] shadow-2xl p-4 z-50 space-y-3.5 max-h-[calc(100vh-4.5rem)] overflow-y-auto"
+        >
           <div className="flex items-center justify-between border-b border-[#1E293B] pb-2">
             <span className="font-mono text-xs font-bold uppercase tracking-wider text-cyan-300">
               Sandbox Settings
@@ -250,7 +271,7 @@ export const TopNav: React.FC<TopNavProps> = ({
             <button
               type="button"
               onClick={() => setSettingsOpen(false)}
-              className="text-slate-400 hover:text-slate-200"
+              className="text-slate-400 hover:text-slate-200 p-0.5 rounded"
               aria-label="Close Settings"
             >
               <X className="w-4 h-4" />
@@ -265,22 +286,24 @@ export const TopNav: React.FC<TopNavProps> = ({
             <div className="grid grid-cols-2 gap-1.5">
               <button
                 type="button"
+                aria-pressed={explanationLang === 'en'}
                 onClick={() => onChangeExplanationLang('en')}
-                className={`py-1.5 rounded-md text-xs font-medium border ${
+                className={`py-1.5 rounded-md text-xs font-medium border transition-colors ${
                   explanationLang === 'en'
                     ? 'bg-cyan-500/20 text-cyan-300 border-cyan-400/50'
-                    : 'bg-[#0B0F19] text-slate-400 border-[#1E293B]'
+                    : 'bg-[#0B0F19] text-slate-400 hover:text-slate-200 border-[#1E293B]'
                 }`}
               >
                 English
               </button>
               <button
                 type="button"
+                aria-pressed={explanationLang === 'hi'}
                 onClick={() => onChangeExplanationLang('hi')}
-                className={`py-1.5 rounded-md text-xs font-medium border ${
+                className={`py-1.5 rounded-md text-xs font-medium border transition-colors ${
                   explanationLang === 'hi'
                     ? 'bg-cyan-500/20 text-cyan-300 border-cyan-400/50'
-                    : 'bg-[#0B0F19] text-slate-400 border-[#1E293B]'
+                    : 'bg-[#0B0F19] text-slate-400 hover:text-slate-200 border-[#1E293B]'
                 }`}
               >
                 हिन्दी (Hindi)
@@ -296,22 +319,24 @@ export const TopNav: React.FC<TopNavProps> = ({
             <div className="grid grid-cols-2 gap-1.5">
               <button
                 type="button"
+                aria-pressed={learningDock === 'bottom'}
                 onClick={() => onChangeLearningDock('bottom')}
-                className={`py-1.5 rounded-md text-xs font-medium border ${
+                className={`py-1.5 rounded-md text-xs font-medium border transition-colors ${
                   learningDock === 'bottom'
                     ? 'bg-emerald-500/20 text-emerald-300 border-emerald-400/50'
-                    : 'bg-[#0B0F19] text-slate-400 border-[#1E293B]'
+                    : 'bg-[#0B0F19] text-slate-400 hover:text-slate-200 border-[#1E293B]'
                 }`}
               >
                 Bottom Drawer
               </button>
               <button
                 type="button"
+                aria-pressed={learningDock === 'right'}
                 onClick={() => onChangeLearningDock('right')}
-                className={`py-1.5 rounded-md text-xs font-medium border ${
+                className={`py-1.5 rounded-md text-xs font-medium border transition-colors ${
                   learningDock === 'right'
                     ? 'bg-emerald-500/20 text-emerald-300 border-emerald-400/50'
-                    : 'bg-[#0B0F19] text-slate-400 border-[#1E293B]'
+                    : 'bg-[#0B0F19] text-slate-400 hover:text-slate-200 border-[#1E293B]'
                 }`}
               >
                 Right Dock
@@ -319,21 +344,66 @@ export const TopNav: React.FC<TopNavProps> = ({
             </div>
           </div>
 
-          {/* Runtime & Security Transparency */}
-          <div className="rounded-lg border border-[#1E293B] bg-[#0B0F19] p-2.5 space-y-1.5 text-[11px]">
+          {/* Optional AI Assistance (Disabled by Default, Zero Keys) */}
+          <div className="space-y-1.5 rounded-lg border border-[#1E293B] bg-[#0B0F19] p-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <Bot className="w-3.5 h-3.5 text-slate-400" />
+                <span className="text-[11px] font-mono uppercase tracking-wider text-slate-300">
+                  Optional AI Assistance
+                </span>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={aiAssistEnabled}
+                onClick={() => onChangeAiAssistEnabled(!aiAssistEnabled)}
+                className={`px-2 py-0.5 rounded font-mono text-[10px] font-semibold border transition-colors ${
+                  aiAssistEnabled
+                    ? 'bg-emerald-500/20 text-emerald-300 border-emerald-400/50'
+                    : 'bg-slate-800 text-slate-400 border-slate-700'
+                }`}
+              >
+                {aiAssistEnabled ? 'Offline Fallback On' : 'Disabled'}
+              </button>
+            </div>
+            <p className="text-[11px] text-slate-400 leading-relaxed">
+              Disabled by default. Zero API keys are stored or sent from this app; all explanations use local rule-based analysis.
+            </p>
+          </div>
+
+          {/* Runtime & Engine Transparency */}
+          <div className="rounded-lg border border-[#1E293B] bg-[#0B0F19] p-2.5 space-y-2 text-[11px]">
             <div className="font-mono font-semibold text-slate-200 flex items-center gap-1.5">
               <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
-              Execution Transparency
+              Runtime &amp; Engine Transparency
             </div>
-            <p className="text-slate-400 leading-relaxed">
-              • <strong className="text-slate-200">C/C++, Python, Java, JS:</strong> Deterministic client-side subset interpreters (no server required).
-            </p>
-            <p className="text-slate-400 leading-relaxed">
-              • <strong className="text-slate-200">HTML/CSS:</strong> Real browser rendering inside a sandboxed <code className="text-cyan-300">iframe</code>.
-            </p>
-            <p className="text-slate-400 leading-relaxed">
-              • <strong className="text-slate-200">Learn &amp; Understand:</strong> 100% local static &amp; trace analysis (zero API keys stored).
-            </p>
+            <div className="space-y-1.5">
+              <div className="rounded border border-cyan-500/25 bg-cyan-500/5 px-2 py-1.5">
+                <span className="inline-block font-mono text-[10px] font-bold text-cyan-300 uppercase">
+                  Deterministic Subset Interpreter
+                </span>
+                <p className="text-slate-400 leading-snug mt-0.5">
+                  Simulated 100% client-side tracer for C/C++, Python, Java &amp; JS (no backend compiler or OS execution).
+                </p>
+              </div>
+              <div className="rounded border border-emerald-500/25 bg-emerald-500/5 px-2 py-1.5">
+                <span className="inline-block font-mono text-[10px] font-bold text-emerald-300 uppercase">
+                  Static Analysis
+                </span>
+                <p className="text-slate-400 leading-snug mt-0.5">
+                  Code Summary, Big-O estimation, Flowchart, Quiz &amp; Diagnostics derived deterministically from AST and trace frames.
+                </p>
+              </div>
+              <div className="rounded border border-amber-500/25 bg-amber-500/5 px-2 py-1.5">
+                <span className="inline-block font-mono text-[10px] font-bold text-amber-300 uppercase">
+                  Live Browser Sandboxed DOM
+                </span>
+                <p className="text-slate-400 leading-snug mt-0.5">
+                  Real HTML/CSS rendering inside an isolated <code className="text-amber-200">sandbox=&quot;allow-scripts&quot;</code> iframe (no <code className="text-amber-200">allow-same-origin</code>).
+                </p>
+              </div>
+            </div>
           </div>
         </div>
       )}

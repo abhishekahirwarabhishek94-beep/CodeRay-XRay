@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { FileText, Gauge, ShieldAlert, Sparkles, AlertTriangle, CheckCircle2 } from 'lucide-react';
 import { ExplanationLanguage, LanguageId, VisualizerFrame } from '../../engine/types';
 import {
@@ -27,10 +27,16 @@ export const InsightsAndErrorsView: React.FC<InsightsAndErrorsViewProps> = ({
 }) => {
   const [subTab, setSubTab] = useState<InsightsSubTab>('all');
   const hasParseError = currentFrame.diagnostics.some((d) => d.code === 'SYNTAX_ERROR');
-  const summary = analyzeCodeSummary(code, language, frames);
-  const complexity = analyzeComplexity(code, language, hasParseError);
-  const tips = generateQualityTips(code, language, frames);
-  const errorExplanations = explainDiagnostics(currentFrame.diagnostics, code, language);
+  const summary = useMemo(() => analyzeCodeSummary(code, language, frames), [code, language, frames]);
+  const complexity = useMemo(
+    () => analyzeComplexity(code, language, hasParseError),
+    [code, language, hasParseError]
+  );
+  const tips = useMemo(() => generateQualityTips(code, language, frames), [code, language, frames]);
+  const errorExplanations = useMemo(
+    () => explainDiagnostics(currentFrame.diagnostics, code, language),
+    [currentFrame.diagnostics, code, language]
+  );
   const isHi = explanationLang === 'hi';
 
   const definiteTips = tips.filter((t) => t.kind === 'definite-issue');

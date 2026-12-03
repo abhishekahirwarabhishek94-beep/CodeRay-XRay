@@ -750,9 +750,16 @@ class JsTracer {
           value: val,
           justUpdated: true,
         });
+        let detail = `${stmt.declKind} ${stmt.name} = ${this.formatVal(val)}`;
+        if (val.kind === 'ref') {
+          const obj = this.heapObjects.get(val.objectId);
+          if (obj?.kind === 'closure' && obj.closureEnv?.parent !== null && obj.closureEnv?.capturedByClosure) {
+            detail = `${stmt.declKind} ${stmt.name} holds closure ${obj.fnName}() keeping outer lexical scope alive on Heap`;
+          }
+        }
         this.recordSnapshot(
           stmt.line,
-          `${stmt.declKind} ${stmt.name} = ${this.formatVal(val)}`,
+          detail,
           [],
           false,
           undefined,
@@ -1194,9 +1201,10 @@ class JsTracer {
             seenClosureEnvs.add(cid);
             heapObjects.push({
               id: cid,
-              label: `Closure Scope`,
+              label: `Closure Scope (Retained)`,
               typeName: `${obj.fnName}() [[Scopes]]`,
               kind: 'closure',
+              isMutable: true,
               refCount: rc,
               justUpdated: Array.from(obj.closureEnv.vars.values()).some((s) => s.justUpdated),
               entries: Array.from(obj.closureEnv.vars.entries()).map(([k, slot]) => ({

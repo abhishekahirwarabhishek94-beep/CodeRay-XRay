@@ -831,9 +831,20 @@ class JavaTracer {
           value: val,
           justUpdated: true,
         });
+        let explain = `Declared ${stmt.varType} '${stmt.name}' = ${this.formatVal(val)}.`;
+        if (val.kind === 'ref') {
+          const obj = this.heapObjects.get(val.objectId);
+          if (obj?.kind === 'string') {
+            explain = obj.pooled
+              ? `${stmt.varType} '${stmt.name}' points to String Pool literal ${obj.label} (interned & shared).`
+              : `${stmt.varType} '${stmt.name}' allocates distinct Heap String ${obj.label} (bypasses String Pool).`;
+          } else if (obj) {
+            explain = `${stmt.varType} '${stmt.name}' holds reference to Heap ${obj.typeName} (${obj.label}).`;
+          }
+        }
         this.recordSnapshot(
           stmt.line,
-          `Declared ${stmt.varType} '${stmt.name}' = ${this.formatVal(val)}.`,
+          explain,
           [],
           false,
           undefined,
@@ -1285,6 +1296,7 @@ class JavaTracer {
           typeName: obj.typeName,
           kind: 'string',
           pooled: obj.pooled,
+          isMutable: false,
           refCount: rc,
           justUpdated: obj.justUpdated,
           scalarPreview: `"${obj.strValue}"`,
@@ -1296,6 +1308,7 @@ class JavaTracer {
           label: obj.label,
           typeName: obj.typeName,
           kind: 'array',
+          isMutable: true,
           refCount: rc,
           justUpdated: obj.justUpdated,
           entries: obj.arrItems!.map((it, idx) => ({
@@ -1311,6 +1324,7 @@ class JavaTracer {
           label: obj.label,
           typeName: obj.typeName,
           kind: 'instance',
+          isMutable: true,
           refCount: rc,
           justUpdated: obj.justUpdated,
           entries: Array.from(obj.fields!.entries()).map(([k, fv]) => ({

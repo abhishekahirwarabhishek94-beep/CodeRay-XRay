@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Eye,
   GitFork,
   Box,
@@ -7,12 +8,13 @@ import {
   ChevronDown,
   Sparkles,
 } from 'lucide-react';
-import { BoxModelMetrics, DomNodeSnapshot } from '../engine/types';
-import { buildSandboxedHtmlSrcDoc } from '../engine/htmlCss/parser';
+import { BoxModelMetrics, Diagnostic, DomNodeSnapshot } from '../engine/types';
+import { buildSandboxedHtmlSrcDoc, parseSandboxMessage } from '../engine/htmlCss/parser';
 
 interface DomBoxModelPaneProps {
   code: string;
   domTree: DomNodeSnapshot | null | undefined;
+  diagnostics?: Diagnostic[];
 }
 
 const DEFAULT_METRICS: BoxModelMetrics = {
@@ -29,7 +31,11 @@ const DEFAULT_METRICS: BoxModelMetrics = {
   boxSizing: 'border-box',
 };
 
-export const DomBoxModelPane: React.FC<DomBoxModelPaneProps> = ({ code, domTree }) => {
+export const DomBoxModelPane: React.FC<DomBoxModelPaneProps> = ({
+  code,
+  domTree,
+  diagnostics = [],
+}) => {
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const [selectedId, setSelectedId] = useState<string>('root.0');
   const [hoveredId, setHoveredId] = useState<string | null>(null);
@@ -39,14 +45,16 @@ export const DomBoxModelPane: React.FC<DomBoxModelPaneProps> = ({ code, domTree 
   const srcDoc = useMemo(() => buildSandboxedHtmlSrcDoc(code), [code]);
   const activeInspectId = hoveredId ?? selectedId;
 
-  // Listen for live computed Box Model metrics & clicks from the sandboxed iframe
+  // Listen for live computed Box Model metrics & clicks strictly from our sandboxed iframe
   useEffect(() => {
     const onMessage = (e: MessageEvent) => {
-      if (!e.data || typeof e.data !== 'object') return;
-      if (e.data.type === 'XRAY_METRICS' && e.data.metrics) {
-        setMetrics(e.data.metrics as BoxModelMetrics);
-      } else if (e.data.type === 'XRAY_NODE_CLICKED' && typeof e.data.xrayId === 'string') {
-        setSelectedId(e.data.xrayId);
+      if (e.source !== iframeRef.current?.contentWindow) return;
+      const parsed = parseSandboxMessage(e.data);
+      if (!parsed) return;
+      if (parsed.type === 'XRAY_METRICS') {
+        setMetrics(parsed.metrics);
+      } else if (parsed.type === 'XRAY_NODE_CLICKED') {
+        setSelectedId(parsed.xrayId);
       }
     };
     window.addEventListener('message', onMessage);
@@ -91,6 +99,18 @@ export const DomBoxModelPane: React.FC<DomBoxModelPaneProps> = ({ code, domTree 
         </span>
       </div>
 
+      {diagnostics.length > 0 && (
+        <div className="shrink-0 border-b border-amber-500/35 bg-amber-950/30 px-4 py-1.5 flex items-center gap-2 text-[11px] text-amber-200">
+          <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+          <span className="font-mono font-semibold text-amber-300 shrink-0">
+            DOM Notice ({diagnostics.length}):
+          </span>
+          <span className="truncate">
+            Line {diagnostics[0].line}: {diagnostics[0].message}
+          </span>
+        </div>
+      )}
+
       {/* Split View: Top Live Preview (52%), Bottom DOM Tree + CSS Box Model (48%) */}
       <div className="flex-1 min-h-0 flex flex-col divide-y divide-[#1E293B] overflow-hidden">
         {/* Top: Live Sandboxed Preview */}
@@ -126,7 +146,7 @@ export const DomBoxModelPane: React.FC<DomBoxModelPaneProps> = ({ code, domTree 
               <span className="text-slate-500">Click node to lock</span>
             </div>
             <div className="flex-1 overflow-auto p-2.5 font-mono text-xs">
-              {domTree ? (
+              {domTree && (domTree.children.length > 0 || domTree.textPreview) ? (
                 <DomTreeNode
                   node={domTree}
                   depth={0}
@@ -138,7 +158,12 @@ export const DomBoxModelPane: React.FC<DomBoxModelPaneProps> = ({ code, domTree 
                   onToggleCollapse={toggleCollapse}
                 />
               ) : (
-                <div className="text-slate-500 italic p-3">No DOM elements parsed.</div>
+                <div className="h-full flex flex-col items-center justify-center text-center p-4 space-y-1">
+                  <span className="text-slate-400 font-semibold">No DOM elements parsed yet</span>
+                  <span className="text-[11px] text-slate-500">
+                    Add HTML tags such as &lt;div&gt; or &lt;section&gt; to inspect the live tree.
+                  </span>
+                </div>
               )}
             </div>
           </div>

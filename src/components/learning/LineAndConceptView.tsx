@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Lightbulb, Compass, Cpu, CheckCircle2, ArrowRightCircle, AlertTriangle, RotateCcw } from 'lucide-react';
 import { ExplanationLanguage, LanguageId, VisualizerFrame } from '../../engine/types';
 import { explainCodeLines, getBeginnerAnalogies } from '../../engine/analysis/lineExplainer';
@@ -46,12 +46,15 @@ export const LineAndConceptView: React.FC<LineAndConceptViewProps> = ({
   }, [completedTopics]);
 
   const activeLine = currentFrame.line;
-  const lineExplanations = explainCodeLines(code, language);
-  const analogies = getBeginnerAnalogies(code, language);
-  const concepts = detectConcepts(code, language);
-  const learningPath = buildMiniLearningPath(concepts, completedTopics);
+  const lineExplanations = useMemo(() => explainCodeLines(code, language), [code, language]);
+  const analogies = useMemo(() => getBeginnerAnalogies(code, language), [code, language]);
+  const concepts = useMemo(() => detectConcepts(code, language), [code, language]);
+  const learningPath = useMemo(
+    () => buildMiniLearningPath(concepts, completedTopics),
+    [concepts, completedTopics]
+  );
   const completedCount = learningPath.filter((s) => s.status === 'completed-in-code').length;
-  const watched = buildVariableWatch(frames, stepIndex);
+  const watched = useMemo(() => buildVariableWatch(frames, stepIndex), [frames, stepIndex]);
   const changedVars = watched.filter((w) => w.changed || w.isNew);
   const unsupportedLines = lineExplanations.filter((l) => l.isUnsupported);
   const isHi = explanationLang === 'hi';

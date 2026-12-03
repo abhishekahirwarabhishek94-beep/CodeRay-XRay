@@ -38,6 +38,7 @@ export function explainDiagnostics(
     }
 
     if (d.code === 'MEMORY_LEAK') {
+      const refHint = d.relatedAddress ? ` (address ${d.relatedAddress})` : '';
       return {
         diagnosticId: d.id,
         line: d.line,
@@ -46,21 +47,22 @@ export function explainDiagnostics(
         title: d.title,
         whereOccurred,
         whatWentWrong: {
-          en: d.message,
-          hi: `लाइन ${d.line} पर मेमोरी लीक हुई: Heap मेमोरी बिना free/delete किए अनाथ हो गई।`,
+          en: `${d.message}${refHint}`,
+          hi: `लाइन ${d.line} पर मेमोरी लीक हुई${refHint}: Heap मेमोरी बिना free/delete किए अनाथ हो गई।`,
         },
         whyHappened: {
-          en: 'Dynamic Heap memory stays allocated until explicitly freed. When the last pointer holding its address is overwritten or goes out of scope, the program can no longer free it.',
+          en: 'Dynamic Heap memory stays allocated until explicitly freed. When the last pointer holding its address is overwritten or goes out of scope, the program loses all handles to release it.',
           hi: 'Heap मेमोरी अपने आप साफ नहीं होती। जब उसका पता रखने वाला आख़िरी पॉइंटर बदल जाता है या स्कोप से बाहर चला जाता है, तो वह मेमोरी हमेशा के लिए फँस जाती है।',
         },
         howToFix: {
-          en: 'Call delete / delete[] (or free() in C) before reassigning the pointer or exiting the scope/function.',
-          hi: 'पॉइंटर को बदलने या फ़ंक्शन/ब्लॉक से बाहर निकलने से पहले delete / delete[] (या C में free()) ज़रूर कॉल करें।',
+          en: `Call delete / delete[] (or free() in C) on ${d.relatedVar ?? 'the pointer'} before reassigning it or exiting scope.`,
+          hi: `पॉइंटर ${d.relatedVar ? `(${d.relatedVar}) ` : ''}को बदलने या फ़ंक्शन से बाहर निकलने से पहले delete / delete[] (या C में free()) ज़रूर कॉल करें।`,
         },
       };
     }
 
     if (d.code === 'DANGLING_POINTER') {
+      const targetAddr = d.relatedAddress ? ` (${d.relatedAddress})` : '';
       return {
         diagnosticId: d.id,
         line: d.line,
@@ -69,16 +71,39 @@ export function explainDiagnostics(
         title: d.title,
         whereOccurred,
         whatWentWrong: {
-          en: d.message,
-          hi: `लाइन ${d.line} पर Dangling Pointer: पॉइंटर अभी भी पुरानी FREED मेमोरी की ओर इशारा कर रहा है।`,
+          en: `${d.message}${targetAddr}`,
+          hi: `लाइन ${d.line} पर Dangling Pointer: पॉइंटर ${d.relatedVar ?? ''} अभी भी पुरानी FREED मेमोरी${targetAddr} की ओर इशारा कर रहा है।`,
         },
         whyHappened: {
-          en: 'delete or free() releases the Heap block, but it does NOT erase the address stored inside pointer variables.',
+          en: 'delete or free() releases the Heap block back to the allocator, but it does NOT clear the stale address stored inside pointer variables.',
           hi: 'delete या free() Heap की जगह खाली कर देता है, लेकिन पॉइंटर के अंदर लिखा पुराना पता अपने आप नहीं मिटता।',
         },
         howToFix: {
-          en: `Set ${d.relatedVar ?? 'the pointer'} = nullptr; (or NULL in C) immediately after freeing it.`,
-          hi: `मेमोरी free करने के तुरंत बाद ${d.relatedVar ?? 'पॉइंटर'} = nullptr; (या NULL) सेट करें।`,
+          en: `Set ${d.relatedVar ?? 'the pointer'} = nullptr; (or NULL in C) immediately after freeing it, and guard dereferences against nullptr.`,
+          hi: `मेमोरी free करने के तुरंत बाद ${d.relatedVar ?? 'पॉइंटर'} = nullptr; (या NULL) सेट करें ताकि Use-After-Free न हो।`,
+        },
+      };
+    }
+
+    if (d.code === 'UNINITIALIZED_READ') {
+      return {
+        diagnosticId: d.id,
+        line: d.line,
+        category: 'runtime',
+        severity: d.severity,
+        title: d.title,
+        whereOccurred,
+        whatWentWrong: {
+          en: d.message,
+          hi: `लाइन ${d.line} पर बिना इनिशियलाइज़ किए गए वेरिएबल (${d.relatedVar ?? 'variable'}) को पढ़ा गया।`,
+        },
+        whyHappened: {
+          en: 'Local stack variables without an initial value contain leftover indeterminate stack bits (undefined behavior if read before assignment).',
+          hi: 'शुरुआती मान दिए बिना बनाए गए लोकल वेरिएबल्स में पुराना कचरा (garbage value) हो सकता है, जिसे पढ़ना Undefined Behavior है।',
+        },
+        howToFix: {
+          en: `Initialize ${d.relatedVar ?? 'the variable'} at declaration (for example \`int ${d.relatedVar ?? 'x'} = 0;\`).`,
+          hi: `वेरिएबल बनाते समय ही शुरुआती मान दें (जैसे \`int ${d.relatedVar ?? 'x'} = 0;\`)।`,
         },
       };
     }
