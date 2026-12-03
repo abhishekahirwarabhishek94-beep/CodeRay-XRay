@@ -1,10 +1,25 @@
-import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
+import React, {
+  Suspense,
+  lazy,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { BookOpen, ChevronUp } from 'lucide-react';
 import { getLanguageConfig } from './engine';
 import { ExplanationLanguage, LanguageId, VisualizerFrame } from './engine/types';
 import { loadSandboxPreferences, saveSandboxPreference } from './utils/settingsStorage';
+import {
+  CommittedTraceSnapshot,
+  createDebouncedTraceController,
+  DebouncedTraceController,
+  getModeForLanguage,
+} from './utils/debouncedTrace';
 import { TopNav } from './components/TopNav';
 import { CodeEditorPane } from './components/CodeEditorPane';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { MemoryCanvasPane as RawMemoryCanvasPane } from './components/MemoryCanvasPane';
 
 const MemoryCanvasPane = React.memo(RawMemoryCanvasPane);
@@ -25,24 +40,26 @@ const LearningPanel = lazy(() =>
   }))
 );
 
-const FALLBACK_FRAME: VisualizerFrame = {
-  language: 'cpp',
-  mode: 'raw-memory',
-  stepIndex: 0,
-  line: 1,
-  statementText: '',
-  explanation: 'Ready to execute.',
-  stackFrames: [],
-  heapBlocks: [],
-  heapObjects: [],
-  arrows: [],
-  stdout: [],
-  stdoutText: '',
-  diagnostics: [],
-  newDiagnostics: [],
-  halted: false,
-  programFinished: false,
-};
+function createPendingFrame(language: LanguageId, explanation: string): VisualizerFrame {
+  return {
+    language,
+    mode: getModeForLanguage(language),
+    stepIndex: 0,
+    line: 1,
+    statementText: '',
+    explanation,
+    stackFrames: [],
+    heapBlocks: [],
+    heapObjects: [],
+    arrows: [],
+    stdout: [],
+    stdoutText: '',
+    diagnostics: [],
+    newDiagnostics: [],
+    halted: false,
+    programFinished: false,
+  };
+}
 
 export function App() {
   const initialLang = getLanguageConfig('cpp');
@@ -82,19 +99,78 @@ export function App() {
   }, []);
 
   const langConfig = useMemo(() => getLanguageConfig(language), [language]);
-  const trace = useMemo(() => langConfig.trace(code), [langConfig, code]);
-  const frames = trace.frames.length > 0 ? trace.frames : [FALLBACK_FRAME];
+  const [committedTrace, setCommittedTrace] = useState<CommittedTraceSnapshot>(() => ({
+    language: initialLang.id,
+    code: initialLang.presets[0].code,
+    result: initialLang.trace(initialLang.presets[0].code),
+  }));
+
+  const traceControllerRef = useRef<DebouncedTraceController | null>(null);
+  const getTraceController = useCallback(() => {
+    if (!traceControllerRef.current) {
+      traceControllerRef.current = createDebouncedTraceController(
+        (lang, src) => getLanguageConfig(lang).trace(src),
+        (snapshot) => setCommittedTrace(snapshot)
+      );
+    }
+    return traceControllerRef.current;
+  }, []);
+
+  useEffect(() => {
+    getTraceController();
+    return () => {
+      traceControllerRef.current?.dispose();
+      traceControllerRef.current = null;
+    };
+  }, [getTraceController]);
+
+  const isTracePending =
+    committedTrace.language !== language || committedTrace.code !== code;
+  const activeCode = isTracePending ? committedTrace.code : code;
+  const activeParseError = isTracePending ? undefined : committedTrace.result.parseError;
+  const frames = useMemo(() => {
+    if (isTracePending) {
+      return [createPendingFrame(language, 'Editing code — updating execution trace…')];
+    }
+    return committedTrace.result.frames.length > 0
+      ? committedTrace.result.frames
+      : [createPendingFrame(language, 'Ready to execute.')];
+  }, [isTracePending, language, committedTrace.result.frames]);
+
   const safeStepIndex = Math.min(Math.max(0, stepIndex), frames.length - 1);
   const currentFrame = frames[safeStepIndex];
 
-  const handleSelectLanguage = useCallback((nextLang: LanguageId) => {
-    const cfg = getLanguageConfig(nextLang);
-    setIsPlaying(false);
-    setLanguage(cfg.id);
-    setSelectedPresetId(cfg.presets[0].id);
-    setCode(cfg.presets[0].code);
-    setStepIndex(0);
-  }, []);
+  const ensureFreshTrace = useCallback(() => {
+    if (committedTrace.language === language && committedTrace.code === code) {
+      return {
+        frames:
+          committedTrace.result.frames.length > 0
+            ? committedTrace.result.frames
+            : [createPendingFrame(language, 'Ready to execute.')],
+      };
+    }
+    const fresh =
+      getTraceController().flush() ?? getTraceController().runImmediate(language, code);
+    return {
+      frames:
+        fresh.result.frames.length > 0
+          ? fresh.result.frames
+          : [createPendingFrame(language, 'Ready to execute.')],
+    };
+  }, [committedTrace, language, code, getTraceController]);
+
+  const handleSelectLanguage = useCallback(
+    (nextLang: LanguageId) => {
+      const cfg = getLanguageConfig(nextLang);
+      setIsPlaying(false);
+      setLanguage(cfg.id);
+      setSelectedPresetId(cfg.presets[0].id);
+      setCode(cfg.presets[0].code);
+      setStepIndex(0);
+      getTraceController().runImmediate(cfg.id, cfg.presets[0].code);
+    },
+    [getTraceController]
+  );
 
   const handleSelectPreset = useCallback(
     (id: string) => {
@@ -104,8 +180,9 @@ export function App() {
       setSelectedPresetId(found.id);
       setCode(found.code);
       setStepIndex(0);
+      getTraceController().runImmediate(language, found.code);
     },
-    [langConfig]
+    [langConfig, language, getTraceController]
   );
 
   const handleCodeChange = useCallback(
@@ -115,18 +192,23 @@ export function App() {
       setStepIndex(0);
       const matched = langConfig.presets.find((p) => p.code === nextCode);
       setSelectedPresetId(matched ? matched.id : 'custom');
+      getTraceController().schedule(language, nextCode);
     },
-    [langConfig]
+    [langConfig, language, getTraceController]
   );
 
   const handleReset = useCallback(() => {
     setIsPlaying(false);
     setStepIndex(0);
-  }, []);
+    if (isTracePending) {
+      ensureFreshTrace();
+    }
+  }, [isTracePending, ensureFreshTrace]);
 
   const handleStepForward = useCallback(() => {
-    setStepIndex((prev) => Math.min(frames.length - 1, prev + 1));
-  }, [frames.length]);
+    const fresh = ensureFreshTrace();
+    setStepIndex((prev) => Math.min(fresh.frames.length - 1, prev + 1));
+  }, [ensureFreshTrace]);
 
   const handleStepBackward = useCallback(() => {
     setIsPlaying(false);
@@ -135,8 +217,9 @@ export function App() {
 
   const handleRunAll = useCallback(() => {
     setIsPlaying(false);
-    setStepIndex(frames.length - 1);
-  }, [frames.length]);
+    const fresh = ensureFreshTrace();
+    setStepIndex(fresh.frames.length - 1);
+  }, [ensureFreshTrace]);
 
   const handleSelectStep = useCallback(
     (idx: number) => {
@@ -147,43 +230,48 @@ export function App() {
   );
 
   const handleTogglePlay = useCallback(() => {
+    const fresh = ensureFreshTrace();
     setIsPlaying((prev) => {
-      if (!prev && safeStepIndex >= frames.length - 1) {
+      if (!prev && safeStepIndex >= fresh.frames.length - 1) {
         setStepIndex(0);
       }
       return !prev;
     });
-  }, [safeStepIndex, frames.length]);
+  }, [ensureFreshTrace, safeStepIndex]);
 
   const handleJumpToLine = useCallback(
     (line: number) => {
       setIsPlaying(false);
-      const idx = frames.findIndex((f) => f.line === line);
+      const fresh = ensureFreshTrace();
+      const idx = fresh.frames.findIndex((f) => f.line === line);
       if (idx !== -1) {
         setStepIndex(idx);
       }
     },
-    [frames]
+    [ensureFreshTrace]
   );
 
   const handleExportSnapshot = useCallback(() => {
+    const fresh = ensureFreshTrace();
+    const exportIdx = Math.min(Math.max(0, stepIndex), fresh.frames.length - 1);
+    const exportFrame = fresh.frames[exportIdx];
     const payload = {
       app: 'CodeRay X-Ray',
       exportedAt: new Date().toISOString(),
       language,
-      mode: currentFrame.mode,
+      mode: exportFrame.mode,
       preset: selectedPresetId,
-      step: currentFrame.stepIndex + 1,
-      totalSteps: frames.length,
-      line: currentFrame.line,
-      explanation: currentFrame.explanation,
-      stackFrames: currentFrame.stackFrames,
-      heapBlocks: currentFrame.heapBlocks,
-      heapObjects: currentFrame.heapObjects,
-      domTree: currentFrame.domTree,
-      arrows: currentFrame.arrows,
-      stdout: currentFrame.stdoutText,
-      diagnostics: currentFrame.diagnostics,
+      step: exportFrame.stepIndex + 1,
+      totalSteps: fresh.frames.length,
+      line: exportFrame.line,
+      explanation: exportFrame.explanation,
+      stackFrames: exportFrame.stackFrames,
+      heapBlocks: exportFrame.heapBlocks,
+      heapObjects: exportFrame.heapObjects,
+      domTree: exportFrame.domTree,
+      arrows: exportFrame.arrows,
+      stdout: exportFrame.stdoutText,
+      diagnostics: exportFrame.diagnostics,
       sourceCode: code,
     };
 
@@ -201,7 +289,7 @@ export function App() {
 
     setExportSuccess(true);
     window.setTimeout(() => setExportSuccess(false), 1800);
-  }, [language, selectedPresetId, currentFrame, frames.length, code]);
+  }, [ensureFreshTrace, stepIndex, language, selectedPresetId, code]);
 
   // Auto-Play timer for stepping languages
   useEffect(() => {
@@ -261,7 +349,7 @@ export function App() {
           <ObjectGraphCanvasPane currentFrame={currentFrame} />
         ) : (
           <DomBoxModelPane
-            code={code}
+            code={committedTrace.language === 'htmlcss' ? committedTrace.code : code}
             domTree={currentFrame.domTree}
             diagnostics={currentFrame.diagnostics}
           />
@@ -269,6 +357,10 @@ export function App() {
       </Suspense>
     );
   };
+
+  const handleRecoverEditor = useCallback(() => {
+    handleSelectPreset(langConfig.presets[0].id);
+  }, [handleSelectPreset, langConfig]);
 
   return (
     <div className="min-h-screen lg:h-screen w-full flex flex-col bg-[#0B0F19] text-slate-100 overflow-x-hidden lg:overflow-hidden">
@@ -308,24 +400,33 @@ export function App() {
                 : 'lg:w-[40%]'
             }`}
           >
-            <CodeEditorPane
-              language={language}
-              code={code}
-              onChangeCode={handleCodeChange}
-              currentFrame={currentFrame}
-              stepIndex={safeStepIndex}
-              totalFrames={frames.length}
-              isPlaying={isPlaying}
-              playSpeedMs={playSpeedMs}
-              onChangeSpeedMs={setPlaySpeedMs}
-              onStepForward={handleStepForward}
-              onStepBackward={handleStepBackward}
-              onRunAll={handleRunAll}
-              onTogglePlay={handleTogglePlay}
-              onReset={handleReset}
-              onJumpToLine={handleJumpToLine}
-              parseError={trace.parseError}
-            />
+            <ErrorBoundary
+              name="Code Editor"
+              compact
+              resetLabel="Restore Preset Code"
+              onReset={handleRecoverEditor}
+              resetKeys={[language, selectedPresetId]}
+            >
+              <CodeEditorPane
+                language={language}
+                code={code}
+                onChangeCode={handleCodeChange}
+                currentFrame={currentFrame}
+                stepIndex={safeStepIndex}
+                totalFrames={frames.length}
+                isPlaying={isPlaying}
+                playSpeedMs={playSpeedMs}
+                onChangeSpeedMs={setPlaySpeedMs}
+                onStepForward={handleStepForward}
+                onStepBackward={handleStepBackward}
+                onRunAll={handleRunAll}
+                onTogglePlay={handleTogglePlay}
+                onReset={handleReset}
+                onJumpToLine={handleJumpToLine}
+                parseError={activeParseError}
+                isTracePending={isTracePending}
+              />
+            </ErrorBoundary>
           </div>
 
           {/* Center/Right Panel: Adaptive Visualizer */}
@@ -336,37 +437,53 @@ export function App() {
                 : 'lg:w-[60%]'
             }`}
           >
-            {renderVisualizer()}
+            <ErrorBoundary
+              name="X-Ray Visualizer"
+              compact
+              resetLabel="Reset Visualizer"
+              onReset={handleReset}
+              resetKeys={[language, selectedPresetId, safeStepIndex]}
+            >
+              {renderVisualizer()}
+            </ErrorBoundary>
           </div>
 
           {/* Optional Right-Docked Learning Panel */}
           {showLearningPanel && learningDock === 'right' && (
             <div className="w-full lg:w-[30%] h-[400px] lg:h-full min-h-0 lg:border-l border-[#1E293B]">
-              <Suspense
-                fallback={
-                  <div className="h-full flex items-center justify-center bg-[#0F1624] font-mono text-xs text-slate-400">
-                    Loading Learn &amp; Understand...
-                  </div>
-                }
+              <ErrorBoundary
+                name="Learn & Understand Panel"
+                compact
+                resetLabel="Reset Learning Panel"
+                onReset={handleReset}
+                resetKeys={[language, selectedPresetId, safeStepIndex]}
               >
-                <LearningPanel
-                  code={code}
-                  language={language}
-                  frames={frames}
-                  currentFrame={currentFrame}
-                  stepIndex={safeStepIndex}
-                  onSelectStep={handleSelectStep}
-                  onStepBackward={handleStepBackward}
-                  onStepForward={handleStepForward}
-                  onReset={handleReset}
-                  onJumpToLine={handleJumpToLine}
-                  onRunAll={handleRunAll}
-                  explanationLang={explanationLang}
-                  onChangeExplanationLang={handleChangeExplanationLang}
-                  aiAssistEnabled={aiAssistEnabled}
-                  onClose={() => setShowLearningPanel(false)}
-                />
-              </Suspense>
+                <Suspense
+                  fallback={
+                    <div className="h-full flex items-center justify-center bg-[#0F1624] font-mono text-xs text-slate-400">
+                      Loading Learn &amp; Understand...
+                    </div>
+                  }
+                >
+                  <LearningPanel
+                    code={activeCode}
+                    language={language}
+                    frames={frames}
+                    currentFrame={currentFrame}
+                    stepIndex={safeStepIndex}
+                    onSelectStep={handleSelectStep}
+                    onStepBackward={handleStepBackward}
+                    onStepForward={handleStepForward}
+                    onReset={handleReset}
+                    onJumpToLine={handleJumpToLine}
+                    onRunAll={handleRunAll}
+                    explanationLang={explanationLang}
+                    onChangeExplanationLang={handleChangeExplanationLang}
+                    aiAssistEnabled={aiAssistEnabled}
+                    onClose={() => setShowLearningPanel(false)}
+                  />
+                </Suspense>
+              </ErrorBoundary>
             </div>
           )}
         </div>
@@ -375,31 +492,39 @@ export function App() {
         {showLearningPanel ? (
           learningDock === 'bottom' && (
             <div className="h-[400px] lg:h-[42%] min-h-[240px] shrink-0 border-t border-[#1E293B]">
-              <Suspense
-                fallback={
-                  <div className="h-full flex items-center justify-center bg-[#0F1624] font-mono text-xs text-slate-400">
-                    Loading Learn &amp; Understand...
-                  </div>
-                }
+              <ErrorBoundary
+                name="Learn & Understand Panel"
+                compact
+                resetLabel="Reset Learning Panel"
+                onReset={handleReset}
+                resetKeys={[language, selectedPresetId, safeStepIndex]}
               >
-                <LearningPanel
-                  code={code}
-                  language={language}
-                  frames={frames}
-                  currentFrame={currentFrame}
-                  stepIndex={safeStepIndex}
-                  onSelectStep={handleSelectStep}
-                  onStepBackward={handleStepBackward}
-                  onStepForward={handleStepForward}
-                  onReset={handleReset}
-                  onJumpToLine={handleJumpToLine}
-                  onRunAll={handleRunAll}
-                  explanationLang={explanationLang}
-                  onChangeExplanationLang={handleChangeExplanationLang}
-                  aiAssistEnabled={aiAssistEnabled}
-                  onClose={() => setShowLearningPanel(false)}
-                />
-              </Suspense>
+                <Suspense
+                  fallback={
+                    <div className="h-full flex items-center justify-center bg-[#0F1624] font-mono text-xs text-slate-400">
+                      Loading Learn &amp; Understand...
+                    </div>
+                  }
+                >
+                  <LearningPanel
+                    code={activeCode}
+                    language={language}
+                    frames={frames}
+                    currentFrame={currentFrame}
+                    stepIndex={safeStepIndex}
+                    onSelectStep={handleSelectStep}
+                    onStepBackward={handleStepBackward}
+                    onStepForward={handleStepForward}
+                    onReset={handleReset}
+                    onJumpToLine={handleJumpToLine}
+                    onRunAll={handleRunAll}
+                    explanationLang={explanationLang}
+                    onChangeExplanationLang={handleChangeExplanationLang}
+                    aiAssistEnabled={aiAssistEnabled}
+                    onClose={() => setShowLearningPanel(false)}
+                  />
+                </Suspense>
+              </ErrorBoundary>
             </div>
           )
         ) : (

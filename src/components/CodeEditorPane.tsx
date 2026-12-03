@@ -35,6 +35,7 @@ interface CodeEditorPaneProps {
   onReset: () => void;
   onJumpToLine?: (line: number) => void;
   parseError?: Diagnostic;
+  isTracePending?: boolean;
 }
 
 const STDOUT_LABEL: Record<LanguageId, string> = {
@@ -62,6 +63,7 @@ export const CodeEditorPane: React.FC<CodeEditorPaneProps> = ({
   onReset,
   onJumpToLine,
   parseError,
+  isTracePending = false,
 }) => {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const highlightRef = useRef<HTMLDivElement>(null);
@@ -152,7 +154,7 @@ export const CodeEditorPane: React.FC<CodeEditorPaneProps> = ({
               <button
                 type="button"
                 onClick={onStepForward}
-                disabled={atEnd}
+                disabled={atEnd && !isTracePending}
                 title="Step Forward (Next Line)"
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold bg-cyan-500/15 hover:bg-cyan-500/25 disabled:opacity-40 disabled:pointer-events-none text-cyan-300 border border-cyan-400/40 transition-colors"
               >
@@ -163,7 +165,7 @@ export const CodeEditorPane: React.FC<CodeEditorPaneProps> = ({
               <button
                 type="button"
                 onClick={onTogglePlay}
-                disabled={atEnd && !isPlaying}
+                disabled={atEnd && !isPlaying && !isTracePending}
                 title={isPlaying ? 'Pause Auto-Play' : 'Auto-Play Execution'}
                 className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-medium border transition-colors ${
                   isPlaying
@@ -178,7 +180,7 @@ export const CodeEditorPane: React.FC<CodeEditorPaneProps> = ({
               <button
                 type="button"
                 onClick={onRunAll}
-                disabled={atEnd}
+                disabled={atEnd && !isTracePending}
                 title="Run All to End / Fault"
                 className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-medium bg-[#111827] hover:bg-slate-800 disabled:opacity-40 disabled:pointer-events-none text-slate-200 border border-[#1E293B] transition-colors"
               >
@@ -221,6 +223,11 @@ export const CodeEditorPane: React.FC<CodeEditorPaneProps> = ({
           <span className="text-slate-300 font-semibold">{langCfg.fileName}</span>
           <span className="text-slate-600">·</span>
           <span className="text-slate-500">{langCfg.label} sandbox</span>
+          {isTracePending && (
+            <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/35 text-[10px]">
+              Syncing...
+            </span>
+          )}
         </div>
         {!isDomMode && (
           <span className="text-slate-500">
