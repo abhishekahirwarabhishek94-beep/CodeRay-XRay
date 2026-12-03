@@ -52,3 +52,18 @@
   letter-spacing: 0;
   white-space: pre;
 }
+
+.select-reset {
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  appearance: none;
+  background-image: none;
+}
+
+.select-reset::-ms-expand {
+  display: none;
+}
+
+.select-reset::picker-icon {
+  display: none;
+}

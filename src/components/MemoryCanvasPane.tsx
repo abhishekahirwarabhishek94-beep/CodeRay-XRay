@@ -73,7 +73,11 @@ export const MemoryCanvasPane: React.FC<MemoryCanvasPaneProps> = ({
               <span className="font-mono font-bold text-red-300 uppercase tracking-wide mr-2">
                 {fatalDiag.title}:
               </span>
-              <span>{fatalDiag.message}</span>
+              <span>
+                {fatalDiag.message.toLowerCase().startsWith(fatalDiag.title.toLowerCase())
+                  ? fatalDiag.message.slice(fatalDiag.title.length).replace(/^:\s*/, '')
+                  : fatalDiag.message}
+              </span>
             </div>
           </div>
         )}
@@ -148,7 +152,7 @@ export const MemoryCanvasPane: React.FC<MemoryCanvasPaneProps> = ({
 
       {/* Scrollable Memory X-Ray Viewport */}
       <div ref={scrollContainerRef} className="relative flex-1 overflow-auto bg-xray-grid">
-        <div ref={canvasWrapperRef} className="relative min-h-full p-5 sm:p-6">
+        <div ref={canvasWrapperRef} className="relative min-h-full pl-4 pr-9 py-5 md:p-6">
           {/* Dynamic SVG Arrow Overlay */}
           <PointerArrowsOverlay
             containerRef={canvasWrapperRef}
@@ -437,11 +441,11 @@ const HeapBlockCard: React.FC<HeapBlockCardProps> = ({
                 : 'border-emerald-500/45 bg-[#0F1624]/90 hover:border-emerald-400/70'
       }`}
     >
-      {/* Left-side target anchor for incoming Stack -> Heap arrows */}
+      {/* Target anchor for incoming Stack -> Heap arrows (right gutter on stacked mobile, left edge on desktop) */}
       <span
         data-arrow-to={block.id}
         data-arrow-side="left"
-        className={`absolute left-[-5px] top-1/2 -translate-y-1/2 w-2.5 h-2.5 rounded-full border ${
+        className={`absolute right-[-5px] md:right-auto md:left-[-5px] top-1/2 -translate-y-1/2 w-2.5 h-2.5 rounded-full border ${
           isFreed
             ? 'bg-red-500/80 border-red-300'
             : isLeaked

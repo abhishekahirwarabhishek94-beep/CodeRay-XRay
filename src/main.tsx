@@ -7,7 +7,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <ErrorBoundary
-      name="CodeRay X-Ray Application"
+      name="CodeRay XRay Application"
       resetLabel="Reload Application"
       onReset={() => window.location.reload()}
     >

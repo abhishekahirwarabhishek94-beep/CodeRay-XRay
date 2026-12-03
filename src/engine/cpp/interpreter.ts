@@ -263,10 +263,11 @@ class Tracer {
         } catch (sig) {
           if (sig instanceof ReturnSignal) {
             const exitDiags = this.checkExitLeaks(sig.line);
+            const totalLeaks = this.heapBlocks.filter((b) => b.status === 'LEAKED').length;
             const retText = this.getLineText(sig.line);
             const msg =
-              exitDiags.length > 0
-                ? `main() returned — ${exitDiags.length} memory leak(s) detected at program exit!`
+              totalLeaks > 0
+                ? `main() returned — ${totalLeaks} memory leak(s) detected!`
                 : `main() returned cleanly with 0 memory leaks.`;
             this.recordSnapshot(sig.line, retText, msg, exitDiags, false, undefined, true);
             return { frames: this.frames };
@@ -275,9 +276,10 @@ class Tracer {
         }
         const endLine = mainFn.body.endLine;
         const exitDiags = this.checkExitLeaks(endLine);
+        const totalLeaks = this.heapBlocks.filter((b) => b.status === 'LEAKED').length;
         const msg =
-          exitDiags.length > 0
-            ? `main() finished — ${exitDiags.length} unfreed heap allocation(s) leaked at exit!`
+          totalLeaks > 0
+            ? `main() finished — ${totalLeaks} unfreed heap allocation(s) leaked at exit!`
             : `Program finished cleanly with all dynamic memory freed.`;
         this.recordSnapshot(endLine, this.getLineText(endLine), msg, exitDiags, false, undefined, true);
       } else {
@@ -286,9 +288,10 @@ class Tracer {
         }
         const lastLine = ast.topLevelStmts[ast.topLevelStmts.length - 1]?.line ?? 1;
         const exitDiags = this.checkExitLeaks(lastLine);
+        const totalLeaks = this.heapBlocks.filter((b) => b.status === 'LEAKED').length;
         const msg =
-          exitDiags.length > 0
-            ? `Execution finished — ${exitDiags.length} memory leak(s) detected!`
+          totalLeaks > 0
+            ? `Execution finished — ${totalLeaks} memory leak(s) detected!`
             : `Execution finished cleanly.`;
         this.recordSnapshot(lastLine, this.getLineText(lastLine), msg, exitDiags, false, undefined, true);
       }

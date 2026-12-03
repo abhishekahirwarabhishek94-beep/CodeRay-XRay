@@ -111,11 +111,19 @@ export const PointerArrowsOverlay: React.FC<PointerArrowsOverlayProps> = React.m
       const x2 = tRect.left - cRect.left + tRect.width / 2;
       const y2 = tRect.top - cRect.top + tRect.height / 2;
       const toSide = toEl.dataset.arrowSide;
+      const isStackedRightGutter =
+        toSide !== 'right' &&
+        Math.abs(y2 - y1) > 16 &&
+        x2 >= cRect.width * 0.55 &&
+        x1 >= cRect.width * 0.35;
 
-      if (toSide === 'right') {
+      if (toSide === 'right' || isStackedRightGutter) {
         const arcDepth = 42 + (stackArcCounter % 4) * 18;
         stackArcCounter++;
-        const cx = Math.max(x1, x2) + arcDepth;
+        const cx =
+          toSide === 'right'
+            ? Math.max(x1, x2) + arcDepth
+            : Math.min(cRect.width - 4, Math.max(x1, x2) + 14 + (stackArcCounter % 3) * 6);
         const pathD = `M ${x1} ${y1} C ${cx} ${y1}, ${cx} ${y2}, ${x2} ${y2}`;
         const midX = 0.125 * x1 + 0.75 * cx + 0.125 * x2;
         const midY = (y1 + y2) / 2;

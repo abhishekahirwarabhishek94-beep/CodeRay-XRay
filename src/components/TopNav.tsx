@@ -95,7 +95,7 @@ export const TopNav: React.FC<TopNavProps> = ({
           </div>
           <div className="flex flex-col">
             <h1 className="text-base font-bold tracking-tight text-slate-100 font-mono leading-tight whitespace-nowrap">
-              CodeRay <span className="text-cyan-400">X-Ray</span>
+              CodeRay <span className="text-cyan-400">XRay</span>
             </h1>
             <p className="text-[11px] text-slate-400 hidden 2xl:block leading-tight whitespace-nowrap">
               Universal Execution, Memory &amp; DOM Sandbox
@@ -130,13 +130,13 @@ export const TopNav: React.FC<TopNavProps> = ({
       </div>
 
       {/* Center: Preset Selector & Status Pill */}
-      <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[215px] justify-start xl:justify-center">
-        <div className="relative w-full min-w-[175px] max-w-[230px] flex-1">
+      <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[180px] justify-start xl:justify-center">
+        <div className="relative w-full min-w-[165px] max-w-[270px] flex-1">
           <select
             aria-label="Select Preset Example"
             value={selectedPresetId}
             onChange={(e) => onSelectPreset(e.target.value)}
-            className="w-full appearance-none bg-[#0B0F19] hover:bg-[#111827] text-slate-100 text-xs font-medium pl-3 pr-9 py-1.5 rounded-lg border border-[#1E293B] focus:border-cyan-400 focus:outline-none focus:ring-1 focus:ring-cyan-400/40 transition-colors cursor-pointer truncate"
+            className="select-reset w-full bg-[#0B0F19] hover:bg-[#111827] text-slate-100 text-xs font-medium pl-3 pr-8 py-1.5 rounded-lg border border-[#1E293B] focus:border-cyan-400 focus:outline-none focus:ring-1 focus:ring-cyan-400/40 transition-colors cursor-pointer truncate"
           >
             {presets.map((p) => (
               <option key={p.id} value={p.id} className="bg-[#0F1624] text-slate-100">
@@ -149,7 +149,7 @@ export const TopNav: React.FC<TopNavProps> = ({
               </option>
             )}
           </select>
-          <ChevronDown className="w-4 h-4 text-slate-400 pointer-events-none absolute right-2 top-1/2 -translate-y-1/2" />
+          <ChevronDown className="w-4 h-4 text-slate-400 pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2" />
         </div>
 
         {/* Runtime Mode Honesty Badge */}

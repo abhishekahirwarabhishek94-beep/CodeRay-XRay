@@ -271,7 +271,7 @@ export function App() {
     const exportIdx = Math.min(Math.max(0, stepIndex), fresh.frames.length - 1);
     const exportFrame = fresh.frames[exportIdx];
     const payload = {
-      app: 'CodeRay X-Ray',
+      app: 'CodeRay XRay',
       exportedAt: new Date().toISOString(),
       language,
       mode: exportFrame.mode,
@@ -410,12 +410,12 @@ export function App() {
       <div className="flex-1 min-h-0 flex flex-col lg:overflow-hidden">
         <div
           className={`flex-1 min-h-0 flex flex-col lg:flex-row lg:overflow-hidden ${
-            showLearningPanel && learningDock === 'bottom' ? 'lg:h-[58%]' : ''
+            showLearningPanel && learningDock === 'bottom' ? 'lg:h-[62%]' : ''
           }`}
         >
           {/* Left Panel: Code Editor + Output + Diagnostics */}
           <div
-            className={`w-full min-h-0 h-[380px] sm:h-[460px] lg:h-full ${
+            className={`w-full min-h-0 h-[440px] sm:h-[460px] lg:h-full ${
               showLearningPanel && learningDock === 'right'
                 ? 'lg:w-[32%]'
                 : 'lg:w-[40%]'
@@ -512,7 +512,7 @@ export function App() {
         {/* Bottom-Docked Learn & Understand Panel */}
         {showLearningPanel ? (
           learningDock === 'bottom' && (
-            <div className="h-[400px] lg:h-[42%] min-h-[240px] shrink-0 border-t border-[#1E293B]">
+            <div className="h-[400px] lg:h-[38%] min-h-[220px] shrink-0 border-t border-[#1E293B]">
               <ErrorBoundary
                 name="Learn & Understand Panel"
                 compact

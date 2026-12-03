@@ -115,7 +115,7 @@ export const ObjectGraphCanvasPane: React.FC<ObjectGraphCanvasPaneProps> = React
 
       {/* Scrollable Viewport */}
       <div ref={scrollContainerRef} className="relative flex-1 overflow-auto bg-xray-grid">
-        <div ref={canvasWrapperRef} className="relative min-h-full p-5 sm:p-6">
+        <div ref={canvasWrapperRef} className="relative min-h-full pl-4 pr-9 py-5 md:p-6">
           <PointerArrowsOverlay
             containerRef={canvasWrapperRef}
             scrollContainerRef={scrollContainerRef}
@@ -182,14 +182,14 @@ export const ObjectGraphCanvasPane: React.FC<ObjectGraphCanvasPaneProps> = React
 
             {/* RIGHT COLUMN: OBJECT HEAP */}
             <div className="flex flex-col gap-4">
-              <div className="flex items-center justify-between px-3 py-2 rounded-lg bg-[#0F1624]/90 border border-emerald-500/30">
-                <div className="flex items-center gap-2">
-                  <Boxes className="w-4 h-4 text-emerald-400" />
-                  <span className="font-mono text-xs font-bold tracking-wider uppercase text-emerald-300">
+              <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[#0F1624]/90 border border-emerald-500/30">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Boxes className="w-4 h-4 text-emerald-400 shrink-0" />
+                  <span className="font-mono text-xs font-bold tracking-wider uppercase text-emerald-300 truncate">
                     {labels.heap}
                   </span>
                 </div>
-                <span className="font-mono text-[10px] text-slate-400">
+                <span className="font-mono text-[10px] text-slate-400 shrink-0">
                   {heapObjects.length} live object{heapObjects.length === 1 ? '' : 's'}
                 </span>
               </div>
@@ -319,11 +319,11 @@ const HeapObjectCard: React.FC<{
               : 'border-emerald-500/40 bg-[#0F1624]/90 hover:border-emerald-400/70'
       }`}
     >
-      {/* Left target anchor */}
+      {/* Target anchor (right gutter on stacked mobile, left edge on desktop) */}
       <span
         data-arrow-to={obj.id}
         data-arrow-side="left"
-        className={`absolute left-[-5px] top-1/2 -translate-y-1/2 w-2.5 h-2.5 rounded-full border ${
+        className={`absolute right-[-5px] md:right-auto md:left-[-5px] top-1/2 -translate-y-1/2 w-2.5 h-2.5 rounded-full border ${
           isClosure
             ? 'bg-purple-400 border-purple-100'
             : 'bg-emerald-400 border-emerald-100'

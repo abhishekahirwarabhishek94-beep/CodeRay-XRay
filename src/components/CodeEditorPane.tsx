@@ -241,7 +241,7 @@ export const CodeEditorPane: React.FC<CodeEditorPaneProps> = React.memo(({
       </div>
 
       {/* Interactive Code Editor Body */}
-      <div className="relative flex-1 min-h-[200px] flex overflow-hidden bg-[#0B0F19]">
+      <div className="relative flex-1 min-h-[140px] sm:min-h-[200px] flex overflow-hidden bg-[#0B0F19]">
         <div
           ref={gutterRef}
           className="w-12 shrink-0 bg-[#0D1320] border-r border-[#1E293B] py-3 select-none overflow-hidden text-right font-mono text-[12px] leading-[22px]"
@@ -328,15 +328,15 @@ export const CodeEditorPane: React.FC<CodeEditorPaneProps> = React.memo(({
       </div>
 
       {/* Bottom Mini-Panel: Standard Output & Diagnostic Log */}
-      <div className="shrink-0 h-52 border-t border-[#1E293B] bg-[#0F1624] flex flex-col">
-        <div className="shrink-0 px-3 py-1.5 border-b border-[#1E293B] flex items-center justify-between bg-[#0D1320]">
+      <div className="shrink-0 h-44 sm:h-48 border-t border-[#1E293B] bg-[#0F1624] flex flex-col">
+        <div className="shrink-0 px-3 py-1 border-b border-[#1E293B] flex items-center justify-between bg-[#0D1320]">
           <div role="tablist" aria-label="Telemetry View" className="flex items-center gap-1.5">
             <button
               type="button"
               role="tab"
               aria-selected={bottomTab === 'both'}
               onClick={() => setBottomTab('both')}
-              className={`px-2 py-0.5 rounded text-[11px] font-medium transition-colors ${
+              className={`whitespace-nowrap px-2 py-0.5 rounded text-[11px] font-medium transition-colors ${
                 bottomTab === 'both'
                   ? 'bg-slate-800 text-slate-100 border border-slate-700'
                   : 'text-slate-400 hover:text-slate-200'
@@ -349,7 +349,7 @@ export const CodeEditorPane: React.FC<CodeEditorPaneProps> = React.memo(({
               role="tab"
               aria-selected={bottomTab === 'cout'}
               onClick={() => setBottomTab('cout')}
-              className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[11px] font-medium transition-colors ${
+              className={`whitespace-nowrap inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[11px] font-medium transition-colors ${
                 bottomTab === 'cout'
                   ? 'bg-slate-800 text-emerald-300 border border-slate-700'
                   : 'text-slate-400 hover:text-slate-200'
@@ -363,7 +363,7 @@ export const CodeEditorPane: React.FC<CodeEditorPaneProps> = React.memo(({
               role="tab"
               aria-selected={bottomTab === 'diagnostics'}
               onClick={() => setBottomTab('diagnostics')}
-              className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[11px] font-medium transition-colors ${
+              className={`whitespace-nowrap inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[11px] font-medium transition-colors ${
                 bottomTab === 'diagnostics'
                   ? 'bg-slate-800 text-amber-300 border border-slate-700'
                   : 'text-slate-400 hover:text-slate-200'
@@ -384,7 +384,7 @@ export const CodeEditorPane: React.FC<CodeEditorPaneProps> = React.memo(({
               )}
             </button>
           </div>
-          <span className="text-[10px] font-mono text-slate-500 uppercase tracking-wider">
+          <span className="hidden sm:inline text-[10px] font-mono text-slate-500 uppercase tracking-wider">
             Runtime Telemetry
           </span>
         </div>

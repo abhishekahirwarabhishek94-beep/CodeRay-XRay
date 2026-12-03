@@ -178,7 +178,7 @@ type JExpr =
   | { kind: 'arrInit'; items: JExpr[]; line: number };
 
 type JStmt =
-  | { kind: 'block'; body: JStmt[]; line: number }
+  | { kind: 'block'; body: JStmt[]; line: number; endLine: number }
   | { kind: 'varDecl'; varType: string; name: string; init?: JExpr; line: number }
   | { kind: 'if'; cond: JExpr; thenBranch: JStmt; elseBranch?: JStmt; line: number }
   | { kind: 'while'; cond: JExpr; body: JStmt; line: number }
@@ -363,8 +363,8 @@ class JParser {
     while (!this.check('}') && this.peek().type !== 'EOF') {
       body.push(this.parseStmt());
     }
-    this.expect('}');
-    return { kind: 'block', body, line: t.line };
+    const endTok = this.expect('}');
+    return { kind: 'block', body, line: t.line, endLine: endTok.line };
   }
 
   private parseStmt(): JStmt {
@@ -680,7 +680,7 @@ class JavaTracer {
       } else {
         for (const s of topStmts) this.execStmt(s);
       }
-      const endLine = mainMethod ? mainMethod.line : topStmts[topStmts.length - 1]?.line ?? 1;
+      const endLine = mainMethod ? mainMethod.body.endLine : topStmts[topStmts.length - 1]?.line ?? 1;
       this.recordSnapshot(endLine, 'JVM execution finished cleanly.', [], false, undefined, true);
     } catch (err) {
       if (err instanceof JError) {
