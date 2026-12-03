@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Cpu,
   Download,
@@ -66,16 +66,36 @@ export const TopNav: React.FC<TopNavProps> = ({
   onChangeAiAssistEnabled,
 }) => {
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const settingsButtonRef = useRef<HTMLButtonElement>(null);
+  const settingsPopoverRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!settingsOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        e.stopPropagation();
         setSettingsOpen(false);
       }
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    const onOutsidePointer = (e: MouseEvent | PointerEvent | TouchEvent) => {
+      const target = e.target as Node | null;
+      if (!target) return;
+      if (
+        settingsPopoverRef.current?.contains(target) ||
+        settingsButtonRef.current?.contains(target)
+      ) {
+        return;
+      }
+      setSettingsOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    document.addEventListener('pointerdown', onOutsidePointer);
+    document.addEventListener('mousedown', onOutsidePointer);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
+      document.removeEventListener('pointerdown', onOutsidePointer);
+      document.removeEventListener('mousedown', onOutsidePointer);
+    };
   }, [settingsOpen]);
 
   const langCfg = getLanguageConfig(language);
@@ -246,6 +266,7 @@ export const TopNav: React.FC<TopNavProps> = ({
         </button>
 
         <button
+          ref={settingsButtonRef}
           type="button"
           onClick={() => setSettingsOpen((prev) => !prev)}
           title="Settings & Runtime Info"
@@ -264,9 +285,10 @@ export const TopNav: React.FC<TopNavProps> = ({
       {/* Settings Popover */}
       {settingsOpen && (
         <div
+          ref={settingsPopoverRef}
           role="dialog"
           aria-label="Sandbox Settings"
-          className="absolute right-2 sm:right-4 top-14 w-[min(25rem,calc(100vw-1rem))] rounded-xl border border-[#1E293B] bg-[#0F1624] shadow-2xl p-4 z-50 space-y-3.5 max-h-[calc(100vh-4.5rem)] overflow-y-auto"
+          className="absolute right-2 sm:right-4 top-full mt-2 w-[min(25rem,calc(100vw-1rem))] rounded-xl border border-[#1E293B] bg-[#0F1624] shadow-2xl p-4 z-50 space-y-3.5 max-h-[min(38rem,calc(100vh-9.5rem))] overflow-y-auto"
         >
           <div className="flex items-center justify-between border-b border-[#1E293B] pb-2">
             <span className="font-mono text-xs font-bold uppercase tracking-wider text-cyan-300">

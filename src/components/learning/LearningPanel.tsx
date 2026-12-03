@@ -9,6 +9,8 @@ import {
   Languages,
   ChevronDown,
   ShieldCheck,
+  Maximize2,
+  Minimize2,
 } from 'lucide-react';
 import {
   ExplanationLanguage,
@@ -58,6 +60,8 @@ interface LearningPanelProps {
   explanationLang: ExplanationLanguage;
   onChangeExplanationLang: (lang: ExplanationLanguage) => void;
   aiAssistEnabled?: boolean;
+  isMaximized?: boolean;
+  onToggleMaximize?: () => void;
   onClose: () => void;
 }
 
@@ -85,6 +89,8 @@ export const LearningPanel: React.FC<LearningPanelProps> = React.memo(({
   explanationLang,
   onChangeExplanationLang,
   aiAssistEnabled = false,
+  isMaximized = false,
+  onToggleMaximize,
   onClose,
 }) => {
   const [activeTab, setActiveTab] = useState<LearningTabId>('dry-run');
@@ -168,6 +174,48 @@ export const LearningPanel: React.FC<LearningPanelProps> = React.memo(({
             <Languages className="w-3.5 h-3.5" />
             <span>{explanationLang === 'en' ? 'EN / हिन्दी' : 'हिन्दी / EN'}</span>
           </button>
+
+          {onToggleMaximize && (
+            <button
+              type="button"
+              onClick={onToggleMaximize}
+              aria-pressed={isMaximized}
+              aria-label={
+                isMaximized
+                  ? 'Restore Learn and Understand Panel'
+                  : 'Maximize Learn and Understand Panel'
+              }
+              title={
+                isMaximized
+                  ? isHi
+                    ? 'मूल आकार में वापस आएँ (Esc)'
+                    : 'Restore Original Layout (Esc)'
+                  : isHi
+                    ? 'लर्निंग पैनल बड़ा करें'
+                    : 'Maximize Learn & Understand'
+              }
+              className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium border transition-colors ${
+                isMaximized
+                  ? 'bg-cyan-500/20 text-cyan-300 border-cyan-400/50 hover:bg-cyan-500/30'
+                  : 'bg-[#0B0F19] text-slate-300 hover:text-cyan-300 hover:border-cyan-500/40 border-[#1E293B]'
+              }`}
+            >
+              {isMaximized ? (
+                <Minimize2 className="w-3.5 h-3.5 shrink-0" />
+              ) : (
+                <Maximize2 className="w-3.5 h-3.5 shrink-0" />
+              )}
+              <span className="hidden sm:inline">
+                {isMaximized
+                  ? isHi
+                    ? 'सामान्य'
+                    : 'Restore'
+                  : isHi
+                    ? 'बड़ा करें'
+                    : 'Maximize'}
+              </span>
+            </button>
+          )}
 
           <button
             type="button"

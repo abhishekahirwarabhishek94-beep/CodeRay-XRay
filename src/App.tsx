@@ -77,6 +77,7 @@ export function App() {
     initialPrefs.explanationLang
   );
   const [showLearningPanel, setShowLearningPanel] = useState<boolean>(true);
+  const [isLearningMaximized, setIsLearningMaximized] = useState<boolean>(false);
   const [learningDock, setLearningDock] = useState<'right' | 'bottom'>(
     initialPrefs.learningDock
   );
@@ -131,11 +132,20 @@ export function App() {
   }, [getTraceController]);
 
   const handleToggleLearningPanel = useCallback(() => {
-    setShowLearningPanel((prev) => !prev);
+    setShowLearningPanel((prev) => {
+      if (prev) setIsLearningMaximized(false);
+      return !prev;
+    });
   }, []);
 
   const handleCloseLearningPanel = useCallback(() => {
+    setIsLearningMaximized(false);
     setShowLearningPanel(false);
+  }, []);
+
+  const handleToggleLearningMaximize = useCallback(() => {
+    setShowLearningPanel(true);
+    setIsLearningMaximized((prev) => !prev);
   }, []);
 
   const isTracePending =
@@ -354,6 +364,18 @@ export function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [language, handleStepForward, handleStepBackward, handleTogglePlay]);
 
+  useEffect(() => {
+    if (!isLearningMaximized) return;
+    window.scrollTo(0, 0);
+    const onEscape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setIsLearningMaximized(false);
+      }
+    };
+    window.addEventListener('keydown', onEscape);
+    return () => window.removeEventListener('keydown', onEscape);
+  }, [isLearningMaximized]);
+
   const renderVisualizer = () => {
     if (currentFrame.mode === 'raw-memory') {
       return <MemoryCanvasPane currentFrame={currentFrame} prevFrame={prevFrame} />;
@@ -384,7 +406,13 @@ export function App() {
   }, [handleSelectPreset, langConfig]);
 
   return (
-    <div className="min-h-screen lg:h-screen w-full flex flex-col bg-[#0B0F19] text-slate-100 overflow-x-hidden lg:overflow-hidden">
+    <div
+      className={`w-full flex flex-col bg-[#0B0F19] text-slate-100 overflow-x-hidden ${
+        isLearningMaximized
+          ? 'h-screen overflow-hidden'
+          : 'min-h-screen lg:h-screen lg:overflow-hidden'
+      }`}
+    >
       <TopNav
         language={language}
         onSelectLanguage={handleSelectLanguage}
@@ -407,19 +435,31 @@ export function App() {
       />
 
       {/* Main Responsive Workspace */}
-      <div className="flex-1 min-h-0 flex flex-col lg:overflow-hidden">
+      <div
+        className={`flex-1 min-h-0 flex flex-col ${
+          isLearningMaximized ? 'overflow-hidden' : 'lg:overflow-hidden'
+        }`}
+      >
         <div
-          className={`flex-1 min-h-0 flex flex-col lg:flex-row lg:overflow-hidden ${
-            showLearningPanel && learningDock === 'bottom' ? 'lg:h-[62%]' : ''
+          className={`flex-1 min-h-0 flex-col lg:flex-row lg:overflow-hidden ${
+            isLearningMaximized && learningDock === 'bottom' ? 'hidden' : 'flex'
+          } ${
+            !isLearningMaximized && showLearningPanel && learningDock === 'bottom'
+              ? 'lg:h-[62%]'
+              : ''
           }`}
         >
           {/* Left Panel: Code Editor + Output + Diagnostics */}
           <div
-            className={`w-full min-h-0 h-[440px] sm:h-[460px] lg:h-full ${
-              showLearningPanel && learningDock === 'right'
-                ? 'lg:w-[32%]'
-                : 'lg:w-[40%]'
-            }`}
+            className={
+              isLearningMaximized
+                ? 'hidden'
+                : `w-full min-h-0 h-[440px] sm:h-[460px] lg:h-full ${
+                    showLearningPanel && learningDock === 'right'
+                      ? 'lg:w-[32%]'
+                      : 'lg:w-[40%]'
+                  }`
+            }
           >
             <ErrorBoundary
               name="Code Editor"
@@ -452,11 +492,15 @@ export function App() {
 
           {/* Center/Right Panel: Adaptive Visualizer */}
           <div
-            className={`w-full min-h-0 h-[380px] sm:h-[460px] lg:h-full ${
-              showLearningPanel && learningDock === 'right'
-                ? 'lg:w-[38%]'
-                : 'lg:w-[60%]'
-            }`}
+            className={
+              isLearningMaximized
+                ? 'hidden'
+                : `w-full min-h-0 h-[380px] sm:h-[460px] lg:h-full ${
+                    showLearningPanel && learningDock === 'right'
+                      ? 'lg:w-[38%]'
+                      : 'lg:w-[60%]'
+                  }`
+            }
           >
             <ErrorBoundary
               name="X-Ray Visualizer"
@@ -471,7 +515,13 @@ export function App() {
 
           {/* Optional Right-Docked Learning Panel */}
           {showLearningPanel && learningDock === 'right' && (
-            <div className="w-full lg:w-[30%] h-[400px] lg:h-full min-h-0 lg:border-l border-[#1E293B]">
+            <div
+              className={`min-h-0 transition-all duration-200 ease-out ${
+                isLearningMaximized
+                  ? 'w-full flex-1 h-full'
+                  : 'w-full lg:w-[30%] h-[400px] lg:h-full lg:border-l border-[#1E293B]'
+              }`}
+            >
               <ErrorBoundary
                 name="Learn & Understand Panel"
                 compact
@@ -501,6 +551,8 @@ export function App() {
                     explanationLang={explanationLang}
                     onChangeExplanationLang={handleChangeExplanationLang}
                     aiAssistEnabled={aiAssistEnabled}
+                    isMaximized={isLearningMaximized}
+                    onToggleMaximize={handleToggleLearningMaximize}
                     onClose={handleCloseLearningPanel}
                   />
                 </Suspense>
@@ -512,7 +564,13 @@ export function App() {
         {/* Bottom-Docked Learn & Understand Panel */}
         {showLearningPanel ? (
           learningDock === 'bottom' && (
-            <div className="h-[400px] lg:h-[38%] min-h-[220px] shrink-0 border-t border-[#1E293B]">
+            <div
+              className={`min-h-0 transition-all duration-200 ease-out ${
+                isLearningMaximized
+                  ? 'flex-1 h-full w-full'
+                  : 'h-[400px] lg:h-[38%] min-h-[220px] shrink-0 border-t border-[#1E293B]'
+              }`}
+            >
               <ErrorBoundary
                 name="Learn & Understand Panel"
                 compact
@@ -542,6 +600,8 @@ export function App() {
                     explanationLang={explanationLang}
                     onChangeExplanationLang={handleChangeExplanationLang}
                     aiAssistEnabled={aiAssistEnabled}
+                    isMaximized={isLearningMaximized}
+                    onToggleMaximize={handleToggleLearningMaximize}
                     onClose={handleCloseLearningPanel}
                   />
                 </Suspense>
