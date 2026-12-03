@@ -1,0 +1,456 @@
+import React, { useRef, useState } from 'react';
+import {
+  Play,
+  Pause,
+  SkipForward,
+  SkipBack,
+  FastForward,
+  RotateCcw,
+  Terminal,
+  ShieldAlert,
+  Gauge,
+  AlertTriangle,
+  OctagonAlert,
+  Info,
+  Sparkles,
+} from 'lucide-react';
+import { Diagnostic, LanguageId, VisualizerFrame } from '../engine/types';
+import { getLanguageConfig } from '../engine';
+import { renderHighlightedLine } from './syntaxHighlight';
+
+interface CodeEditorPaneProps {
+  language: LanguageId;
+  code: string;
+  onChangeCode: (nextCode: string) => void;
+  currentFrame: VisualizerFrame;
+  stepIndex: number;
+  totalFrames: number;
+  isPlaying: boolean;
+  playSpeedMs: number;
+  onChangeSpeedMs: (ms: number) => void;
+  onStepForward: () => void;
+  onStepBackward: () => void;
+  onRunAll: () => void;
+  onTogglePlay: () => void;
+  onReset: () => void;
+  onJumpToLine?: (line: number) => void;
+  parseError?: Diagnostic;
+}
+
+const STDOUT_LABEL: Record<LanguageId, string> = {
+  cpp: 'Standard Output (cout / printf)',
+  python: 'Standard Output (print)',
+  java: 'Standard Output (System.out)',
+  javascript: 'Console Output (console.log)',
+  htmlcss: 'DOM & Style Status',
+};
+
+export const CodeEditorPane: React.FC<CodeEditorPaneProps> = ({
+  language,
+  code,
+  onChangeCode,
+  currentFrame,
+  stepIndex,
+  totalFrames,
+  isPlaying,
+  playSpeedMs,
+  onChangeSpeedMs,
+  onStepForward,
+  onStepBackward,
+  onRunAll,
+  onTogglePlay,
+  onReset,
+  onJumpToLine,
+  parseError,
+}) => {
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const highlightRef = useRef<HTMLDivElement>(null);
+  const gutterRef = useRef<HTMLDivElement>(null);
+  const [bottomTab, setBottomTab] = useState<'both' | 'cout' | 'diagnostics'>('both');
+
+  const langCfg = getLanguageConfig(language);
+  const isDomMode = language === 'htmlcss';
+  const lines = code.split(/\r?\n/);
+  const activeLine = isDomMode ? -1 : currentFrame.line;
+  const atStart = stepIndex <= 0;
+  const atEnd = stepIndex >= totalFrames - 1;
+
+  const lineDiagMap = new Map<number, Diagnostic>();
+  for (const d of currentFrame.diagnostics) {
+    const prev = lineDiagMap.get(d.line);
+    if (!prev || d.severity === 'fatal' || d.severity === 'error') {
+      lineDiagMap.set(d.line, d);
+    }
+  }
+
+  const handleScroll = () => {
+    if (!textareaRef.current) return;
+    const { scrollTop, scrollLeft } = textareaRef.current;
+    if (highlightRef.current) {
+      highlightRef.current.scrollTop = scrollTop;
+      highlightRef.current.scrollLeft = scrollLeft;
+    }
+    if (gutterRef.current) {
+      gutterRef.current.scrollTop = scrollTop;
+    }
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === 'Tab') {
+      e.preventDefault();
+      const target = e.currentTarget;
+      const start = target.selectionStart;
+      const end = target.selectionEnd;
+      const indent = language === 'htmlcss' ? '  ' : '    ';
+      const updated = code.slice(0, start) + indent + code.slice(end);
+      onChangeCode(updated);
+      requestAnimationFrame(() => {
+        if (textareaRef.current) {
+          textareaRef.current.selectionStart = start + indent.length;
+          textareaRef.current.selectionEnd = start + indent.length;
+        }
+      });
+    }
+  };
+
+  const diagCount = currentFrame.diagnostics.length;
+  const hasErrorOrFatal = currentFrame.diagnostics.some(
+    (d) => d.severity === 'fatal' || d.severity === 'error'
+  );
+
+  return (
+    <section className="flex flex-col h-full bg-[#0B0F19] border-r border-[#1E293B] overflow-hidden">
+      {/* Playback Control Toolbar OR Live Auto-Render Bar */}
+      <div className="shrink-0 px-3 py-2 border-b border-[#1E293B] bg-[#0F1624] flex flex-wrap items-center justify-between gap-2">
+        {isDomMode ? (
+          <div className="flex items-center justify-between w-full">
+            <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-md bg-emerald-500/15 border border-emerald-400/40 text-emerald-300 text-xs font-mono font-semibold">
+              <Sparkles className="w-3.5 h-3.5 animate-pulse" />
+              <span>Live Auto-Render</span>
+            </div>
+            <span className="text-[11px] font-mono text-slate-400">
+              Edits sync immediately to DOM &amp; Preview
+            </span>
+          </div>
+        ) : (
+          <>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={onStepBackward}
+                disabled={atStart}
+                title="Step Backward (Prev Line)"
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-medium bg-[#111827] hover:bg-slate-800 disabled:opacity-40 disabled:pointer-events-none text-slate-200 border border-[#1E293B] transition-colors"
+              >
+                <SkipBack className="w-3.5 h-3.5 text-slate-300" />
+                <span className="hidden xl:inline">Prev</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onStepForward}
+                disabled={atEnd}
+                title="Step Forward (Next Line)"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold bg-cyan-500/15 hover:bg-cyan-500/25 disabled:opacity-40 disabled:pointer-events-none text-cyan-300 border border-cyan-400/40 transition-colors"
+              >
+                <span>Step</span>
+                <SkipForward className="w-3.5 h-3.5" />
+              </button>
+
+              <button
+                type="button"
+                onClick={onTogglePlay}
+                disabled={atEnd && !isPlaying}
+                title={isPlaying ? 'Pause Auto-Play' : 'Auto-Play Execution'}
+                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-medium border transition-colors ${
+                  isPlaying
+                    ? 'bg-amber-500/15 text-amber-300 border-amber-400/40 hover:bg-amber-500/25'
+                    : 'bg-[#111827] text-emerald-300 border-[#1E293B] hover:bg-slate-800 disabled:opacity-40 disabled:pointer-events-none'
+                }`}
+              >
+                {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+                <span className="hidden sm:inline">{isPlaying ? 'Pause' : 'Play'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onRunAll}
+                disabled={atEnd}
+                title="Run All to End / Fault"
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-medium bg-[#111827] hover:bg-slate-800 disabled:opacity-40 disabled:pointer-events-none text-slate-200 border border-[#1E293B] transition-colors"
+              >
+                <FastForward className="w-3.5 h-3.5 text-emerald-400" />
+                <span className="hidden xl:inline">Run All</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onReset}
+                title="Reset to Start"
+                className="inline-flex items-center gap-1 px-2 py-1.5 rounded-md text-xs font-medium bg-[#111827] hover:bg-slate-800 text-slate-300 border border-[#1E293B] transition-colors"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            <div className="flex items-center gap-2 text-[11px] text-slate-400 font-mono">
+              <Gauge className="w-3.5 h-3.5 text-cyan-400" />
+              <input
+                type="range"
+                aria-label="Auto-play speed"
+                min={150}
+                max={1600}
+                step={50}
+                value={1750 - playSpeedMs}
+                onChange={(e) => onChangeSpeedMs(1750 - Number(e.target.value))}
+                className="w-20 accent-cyan-400 cursor-pointer"
+              />
+              <span className="w-12 text-right text-slate-300">{(1000 / playSpeedMs).toFixed(1)}/s</span>
+            </div>
+          </>
+        )}
+      </div>
+
+      {/* Code Editor Header */}
+      <div className="shrink-0 px-3 py-1.5 bg-[#0B0F19] border-b border-[#1E293B] flex items-center justify-between text-[11px] font-mono text-slate-400">
+        <div className="flex items-center gap-2">
+          <span className="w-2 h-2 rounded-full bg-cyan-400 shadow-[0_0_8px_#38BDF8]" />
+          <span className="text-slate-300 font-semibold">{langCfg.fileName}</span>
+          <span className="text-slate-600">·</span>
+          <span className="text-slate-500">{langCfg.label} sandbox</span>
+        </div>
+        {!isDomMode && (
+          <span className="text-slate-500">
+            Line <span className="text-cyan-300">{activeLine}</span> / {lines.length}
+          </span>
+        )}
+      </div>
+
+      {/* Interactive Code Editor Body */}
+      <div className="relative flex-1 min-h-[200px] flex overflow-hidden bg-[#0B0F19]">
+        <div
+          ref={gutterRef}
+          className="w-12 shrink-0 bg-[#0D1320] border-r border-[#1E293B] py-3 select-none overflow-hidden text-right font-mono text-[12px] leading-[22px]"
+        >
+          {lines.map((_, idx) => {
+            const lineNum = idx + 1;
+            const isActive = lineNum === activeLine;
+            const diag = lineDiagMap.get(lineNum);
+            return (
+              <div
+                key={lineNum}
+                className={`px-2 flex items-center justify-end gap-1 h-[22px] ${
+                  isActive
+                    ? currentFrame.halted
+                      ? 'text-red-400 font-bold bg-red-500/15'
+                      : 'text-cyan-300 font-bold bg-cyan-500/15'
+                    : 'text-slate-600'
+                }`}
+              >
+                {diag ? (
+                  <span
+                    title={diag.message}
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      diag.severity === 'fatal' || diag.severity === 'error'
+                        ? 'bg-red-500'
+                        : 'bg-amber-400'
+                    }`}
+                  />
+                ) : isActive ? (
+                  <span className="text-[10px] leading-none">▶</span>
+                ) : null}
+                <span>{lineNum}</span>
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="relative flex-1 overflow-hidden">
+          <div
+            ref={highlightRef}
+            aria-hidden="true"
+            className="absolute inset-0 overflow-hidden pointer-events-none py-3"
+          >
+            {lines.map((lineText, idx) => {
+              const lineNum = idx + 1;
+              const isActive = lineNum === activeLine;
+              const isHaltedLine = isActive && currentFrame.halted;
+              return (
+                <div
+                  key={lineNum}
+                  className={`code-editor-layer px-3 h-[22px] min-w-max ${
+                    isHaltedLine
+                      ? 'bg-red-500/20 border-l-4 border-red-500'
+                      : isActive
+                        ? 'bg-cyan-500/20 border-l-4 border-cyan-400'
+                        : 'border-l-4 border-transparent'
+                  }`}
+                >
+                  {renderHighlightedLine(lineText, language)}
+                </div>
+              );
+            })}
+          </div>
+
+          <textarea
+            ref={textareaRef}
+            value={code}
+            onChange={(e) => onChangeCode(e.target.value)}
+            onScroll={handleScroll}
+            onKeyDown={handleKeyDown}
+            spellCheck={false}
+            autoCapitalize="off"
+            autoComplete="off"
+            autoCorrect="off"
+            aria-label={`${langCfg.label} Source Code Editor`}
+            className="code-editor-layer absolute inset-0 w-full h-full resize-none bg-transparent text-transparent caret-cyan-300 px-3 py-3 pl-[calc(0.75rem+4px)] focus:outline-none overflow-auto selection:bg-cyan-500/30"
+          />
+        </div>
+      </div>
+
+      {/* Bottom Mini-Panel: Standard Output & Diagnostic Log */}
+      <div className="shrink-0 h-52 border-t border-[#1E293B] bg-[#0F1624] flex flex-col">
+        <div className="shrink-0 px-3 py-1.5 border-b border-[#1E293B] flex items-center justify-between bg-[#0D1320]">
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setBottomTab('both')}
+              className={`px-2 py-0.5 rounded text-[11px] font-medium transition-colors ${
+                bottomTab === 'both'
+                  ? 'bg-slate-800 text-slate-100 border border-slate-700'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              Split View
+            </button>
+            <button
+              type="button"
+              onClick={() => setBottomTab('cout')}
+              className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[11px] font-medium transition-colors ${
+                bottomTab === 'cout'
+                  ? 'bg-slate-800 text-emerald-300 border border-slate-700'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <Terminal className="w-3 h-3" />
+              Output
+            </button>
+            <button
+              type="button"
+              onClick={() => setBottomTab('diagnostics')}
+              className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[11px] font-medium transition-colors ${
+                bottomTab === 'diagnostics'
+                  ? 'bg-slate-800 text-amber-300 border border-slate-700'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <ShieldAlert className="w-3 h-3" />
+              Diagnostics
+              {diagCount > 0 && (
+                <span
+                  className={`px-1.5 py-0 rounded-full text-[10px] font-mono font-bold ${
+                    hasErrorOrFatal
+                      ? 'bg-red-500/20 text-red-300 border border-red-500/40'
+                      : 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                  }`}
+                >
+                  {diagCount}
+                </span>
+              )}
+            </button>
+          </div>
+          <span className="text-[10px] font-mono text-slate-500 uppercase tracking-wider">
+            Runtime Telemetry
+          </span>
+        </div>
+
+        <div
+          className={`flex-1 min-h-0 grid ${
+            bottomTab === 'both'
+              ? 'grid-cols-1 sm:grid-cols-2 divide-y sm:divide-y-0 sm:divide-x divide-[#1E293B]'
+              : 'grid-cols-1'
+          }`}
+        >
+          {(bottomTab === 'both' || bottomTab === 'cout') && (
+            <div className="flex flex-col min-h-0 bg-[#090D16]">
+              <div className="px-2.5 py-1 border-b border-[#1E293B]/60 flex items-center gap-1.5 text-[11px] font-mono text-emerald-400">
+                <Terminal className="w-3 h-3" />
+                <span className="truncate">{STDOUT_LABEL[language]}</span>
+              </div>
+              <div className="flex-1 overflow-auto p-2.5 font-mono text-xs text-slate-200 whitespace-pre-wrap">
+                {isDomMode ? (
+                  <span className="text-emerald-300/90">
+                    Live preview synchronized ({lines.length} lines of HTML/CSS).
+                  </span>
+                ) : currentFrame.stdoutText ? (
+                  currentFrame.stdoutText
+                ) : (
+                  <span className="text-slate-600 italic">No output printed yet...</span>
+                )}
+              </div>
+            </div>
+          )}
+
+          {(bottomTab === 'both' || bottomTab === 'diagnostics') && (
+            <div className="flex flex-col min-h-0 bg-[#0B0F19]">
+              <div className="px-2.5 py-1 border-b border-[#1E293B]/60 flex items-center justify-between text-[11px] font-mono">
+                <span className="inline-flex items-center gap-1.5 text-cyan-300">
+                  <ShieldAlert className="w-3 h-3" />
+                  <span>Diagnostic Log</span>
+                </span>
+              </div>
+              <div className="flex-1 overflow-auto p-2 space-y-1.5">
+                {parseError ? (
+                  <div className="p-2 rounded border border-red-500/40 bg-red-950/30 text-xs text-red-200 flex items-start gap-2">
+                    <OctagonAlert className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+                    <div>
+                      <div className="font-semibold text-red-300 font-mono">{parseError.title}</div>
+                      <div className="text-red-200/90 mt-0.5">{parseError.message}</div>
+                    </div>
+                  </div>
+                ) : currentFrame.diagnostics.length === 0 ? (
+                  <div className="h-full flex items-center justify-center text-xs text-slate-500 font-mono">
+                    0 runtime errors or warnings
+                  </div>
+                ) : (
+                  currentFrame.diagnostics.map((d) => {
+                    const isFatal = d.severity === 'fatal' || d.severity === 'error';
+                    return (
+                      <button
+                        type="button"
+                        key={d.id}
+                        onClick={() => onJumpToLine?.(d.line)}
+                        className={`w-full text-left p-2 rounded border text-[11px] transition-colors flex items-start gap-2 ${
+                          isFatal
+                            ? 'border-red-500/40 bg-red-950/25 hover:bg-red-950/40 text-red-200'
+                            : d.severity === 'warning'
+                              ? 'border-amber-500/40 bg-amber-950/20 hover:bg-amber-950/35 text-amber-200'
+                              : 'border-cyan-500/30 bg-cyan-950/20 text-cyan-200'
+                        }`}
+                      >
+                        {isFatal ? (
+                          <OctagonAlert className="w-3.5 h-3.5 text-red-400 shrink-0 mt-0.5" />
+                        ) : d.severity === 'warning' ? (
+                          <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
+                        ) : (
+                          <Info className="w-3.5 h-3.5 text-cyan-400 shrink-0 mt-0.5" />
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-2 font-mono">
+                            <span className="font-semibold truncate">{d.title}</span>
+                            <span className="shrink-0 text-[10px] opacity-80">Line {d.line}</span>
+                          </div>
+                          <p className="opacity-90 leading-snug mt-0.5">{d.message}</p>
+                        </div>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+};

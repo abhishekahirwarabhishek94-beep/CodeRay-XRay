@@ -1,0 +1,325 @@
+import { DomNodeSnapshot } from '../types';
+
+const VOID_ELEMENTS = new Set([
+  'area',
+  'base',
+  'br',
+  'col',
+  'embed',
+  'hr',
+  'img',
+  'input',
+  'link',
+  'meta',
+  'param',
+  'source',
+  'track',
+  'wbr',
+]);
+
+const SKIP_CHILDREN_ELEMENTS = new Set(['style', 'script']);
+
+interface RawNode {
+  tagName: string;
+  attributes: Record<string, string>;
+  textParts: string[];
+  children: RawNode[];
+}
+
+function parseAttributes(rawAttrs: string): Record<string, string> {
+  const attrs: Record<string, string> = {};
+  const attrRegex = /([a-zA-Z_:][-a-zA-Z0-9_:.]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>/]+)))?/g;
+  let match: RegExpExecArray | null;
+  while ((match = attrRegex.exec(rawAttrs)) !== null) {
+    const key = match[1].toLowerCase();
+    const val = match[2] ?? match[3] ?? match[4] ?? '';
+    attrs[key] = val;
+  }
+  return attrs;
+}
+
+export function parseHtmlDomTree(source: string): DomNodeSnapshot {
+  const root: RawNode = {
+    tagName: 'body',
+    attributes: {},
+    textParts: [],
+    children: [],
+  };
+
+  // Strip <!DOCTYPE ...> and comments
+  const cleaned = source
+    .replace(/<!DOCTYPE[^>]*>/gi, '')
+    .replace(/<!--[\s\S]*?-->/g, '');
+
+  const stack: RawNode[] = [root];
+  const tagRegex = /<\/?([a-zA-Z][a-zA-Z0-9-]*)([^>]*?)(\/?)>/g;
+
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+
+  while ((match = tagRegex.exec(cleaned)) !== null) {
+    const textChunk = cleaned.slice(lastIndex, match.index).trim();
+    const top = stack[stack.length - 1];
+    if (textChunk && top && !SKIP_CHILDREN_ELEMENTS.has(top.tagName)) {
+      top.textParts.push(textChunk.replace(/\s+/g, ' '));
+    }
+
+    const fullTag = match[0];
+    const tagName = match[1].toLowerCase();
+    const rawAttrs = match[2] ?? '';
+    const selfClosing = match[3] === '/' || VOID_ELEMENTS.has(tagName);
+    const isClosing = fullTag.startsWith('</');
+
+    if (isClosing) {
+      // Unwind matching tag if present (ignore html/head/body wrappers)
+      if (tagName !== 'html' && tagName !== 'head' && tagName !== 'body') {
+        for (let k = stack.length - 1; k >= 1; k--) {
+          if (stack[k].tagName === tagName) {
+            stack.length = k;
+            break;
+          }
+        }
+      }
+      lastIndex = tagRegex.lastIndex;
+      continue;
+    }
+
+    // Skip html/head wrapper tags while keeping body attributes if present
+    if (tagName === 'html' || tagName === 'head') {
+      lastIndex = tagRegex.lastIndex;
+      continue;
+    }
+    if (tagName === 'body') {
+      root.attributes = parseAttributes(rawAttrs);
+      lastIndex = tagRegex.lastIndex;
+      continue;
+    }
+
+    const attrs = parseAttributes(rawAttrs);
+    const node: RawNode = {
+      tagName,
+      attributes: attrs,
+      textParts: [],
+      children: [],
+    };
+
+    if (SKIP_CHILDREN_ELEMENTS.has(tagName)) {
+      // Advance past </style> or </script>
+      const closeRe = new RegExp(`</${tagName}\\s*>`, 'i');
+      const rest = cleaned.slice(tagRegex.lastIndex);
+      const closeMatch = closeRe.exec(rest);
+      if (closeMatch) {
+        tagRegex.lastIndex += closeMatch.index + closeMatch[0].length;
+      } else {
+        tagRegex.lastIndex = cleaned.length;
+      }
+      lastIndex = tagRegex.lastIndex;
+      continue;
+    }
+
+    stack[stack.length - 1].children.push(node);
+    if (!selfClosing) {
+      stack.push(node);
+    }
+
+    lastIndex = tagRegex.lastIndex;
+  }
+
+  const trailingText = cleaned.slice(lastIndex).trim();
+  if (trailingText && stack[stack.length - 1]) {
+    stack[stack.length - 1].textParts.push(trailingText.replace(/\s+/g, ' '));
+  }
+
+  const toSnapshot = (raw: RawNode, xrayId: string): DomNodeSnapshot => {
+    const classStr = raw.attributes['class'] ?? '';
+    const classList = classStr
+      .split(/\s+/)
+      .map((c) => c.trim())
+      .filter(Boolean);
+    const textPreview = raw.textParts.join(' ').trim();
+    return {
+      xrayId,
+      tagName: raw.tagName,
+      idAttr: raw.attributes['id'],
+      classList,
+      attributes: raw.attributes,
+      textPreview: textPreview ? textPreview.slice(0, 48) : undefined,
+      children: raw.children.map((child, idx) => toSnapshot(child, `${xrayId}.${idx}`)),
+    };
+  };
+
+  return toSnapshot(root, 'root');
+}
+
+export function buildSandboxedHtmlSrcDoc(source: string): string {
+  const inspectorScript = `
+<script>
+(function() {
+  const overlay = document.createElement('div');
+  overlay.id = '__coderay_overlay';
+  overlay.style.cssText = 'position:fixed;pointer-events:none;z-index:2147483647;display:none;box-sizing:border-box;';
+
+  const marginBox = document.createElement('div');
+  marginBox.style.cssText = 'position:fixed;pointer-events:none;background:rgba(245,158,11,0.22);border:1px dashed rgba(245,158,11,0.75);box-sizing:border-box;';
+  const paddingBox = document.createElement('div');
+  paddingBox.style.cssText = 'position:fixed;pointer-events:none;background:rgba(16,185,129,0.22);border:1px solid rgba(16,185,129,0.7);box-sizing:border-box;';
+  const contentBox = document.createElement('div');
+  contentBox.style.cssText = 'position:fixed;pointer-events:none;background:rgba(56,189,248,0.26);border:1px solid rgba(56,189,248,0.9);box-sizing:border-box;';
+  const label = document.createElement('div');
+  label.style.cssText = 'position:fixed;pointer-events:none;background:#0F1624;color:#38BDF8;font:600 11px monospace;padding:2px 6px;border-radius:4px;border:1px solid #1E293B;white-space:nowrap;box-shadow:0 4px 12px rgba(0,0,0,0.45);';
+
+  overlay.appendChild(marginBox);
+  overlay.appendChild(paddingBox);
+  overlay.appendChild(contentBox);
+  overlay.appendChild(label);
+
+  function stampIds() {
+    if (!document.body) return;
+    document.body.setAttribute('data-xray-id', 'root');
+    function walk(el, prefix) {
+      let idx = 0;
+      for (let i = 0; i < el.children.length; i++) {
+        const child = el.children[i];
+        if (child.id === '__coderay_overlay' || child.tagName === 'SCRIPT' || child.tagName === 'STYLE') continue;
+        const cid = prefix + '.' + idx;
+        idx++;
+        child.setAttribute('data-xray-id', cid);
+        walk(child, cid);
+      }
+    }
+    walk(document.body, 'root');
+  }
+
+  function px(v) { return Math.round((parseFloat(v) || 0) * 10) / 10; }
+
+  function inspectElement(el, postMetrics) {
+    if (!el || !el.getBoundingClientRect) {
+      overlay.style.display = 'none';
+      return;
+    }
+    if (!overlay.parentNode && document.body) {
+      document.body.appendChild(overlay);
+    }
+    const r = el.getBoundingClientRect();
+    const cs = window.getComputedStyle(el);
+    const mt = px(cs.marginTop), mr = px(cs.marginRight), mb = px(cs.marginBottom), ml = px(cs.marginLeft);
+    const bt = px(cs.borderTopWidth), br = px(cs.borderRightWidth), bb = px(cs.borderBottomWidth), bl = px(cs.borderLeftWidth);
+    const pt = px(cs.paddingTop), pr = px(cs.paddingRight), pb = px(cs.paddingBottom), pl = px(cs.paddingLeft);
+
+    overlay.style.display = 'block';
+    marginBox.style.left = (r.left - ml) + 'px';
+    marginBox.style.top = (r.top - mt) + 'px';
+    marginBox.style.width = (r.width + ml + mr) + 'px';
+    marginBox.style.height = (r.height + mt + mb) + 'px';
+
+    paddingBox.style.left = (r.left + bl) + 'px';
+    paddingBox.style.top = (r.top + bt) + 'px';
+    paddingBox.style.width = Math.max(0, r.width - bl - br) + 'px';
+    paddingBox.style.height = Math.max(0, r.height - bt - bb) + 'px';
+
+    const cw = Math.max(0, r.width - bl - br - pl - pr);
+    const ch = Math.max(0, r.height - bt - bb - pt - pb);
+    contentBox.style.left = (r.left + bl + pl) + 'px';
+    contentBox.style.top = (r.top + bt + pt) + 'px';
+    contentBox.style.width = cw + 'px';
+    contentBox.style.height = ch + 'px';
+
+    const tag = el.tagName.toLowerCase();
+    const idPart = el.id ? '#' + el.id : '';
+    const clsPart = typeof el.className === 'string' && el.className.trim()
+      ? '.' + el.className.trim().split(/\\s+/).slice(0, 2).join('.')
+      : '';
+    const selectorLabel = tag + idPart + clsPart;
+
+    label.textContent = selectorLabel + ' · ' + Math.round(r.width) + '×' + Math.round(r.height);
+    label.style.left = Math.max(4, r.left) + 'px';
+    label.style.top = (r.top > 26 ? r.top - 24 : r.bottom + 4) + 'px';
+
+    if (postMetrics) {
+      window.parent.postMessage({
+        type: 'XRAY_METRICS',
+        metrics: {
+          xrayId: el.getAttribute('data-xray-id') || 'root',
+          tagName: tag,
+          selectorLabel: selectorLabel,
+          width: Math.round(cw * 10) / 10,
+          height: Math.round(ch * 10) / 10,
+          margin: { top: mt, right: mr, bottom: mb, left: ml },
+          border: { top: bt, right: br, bottom: bb, left: bl },
+          padding: { top: pt, right: pr, bottom: pb, left: pl },
+          display: cs.display,
+          position: cs.position,
+          boxSizing: cs.boxSizing
+        }
+      }, '*');
+    }
+  }
+
+  window.addEventListener('message', function(e) {
+    if (!e.data || typeof e.data !== 'object') return;
+    if (e.data.type === 'XRAY_INSPECT') {
+      stampIds();
+      if (!e.data.xrayId) {
+        overlay.style.display = 'none';
+        return;
+      }
+      const el = document.querySelector('[data-xray-id="' + e.data.xrayId + '"]');
+      inspectElement(el, true);
+    }
+  });
+
+  document.addEventListener('DOMContentLoaded', function() {
+    stampIds();
+    document.body.addEventListener('mouseover', function(e) {
+      const target = e.target;
+      if (target && target.getAttribute && target.getAttribute('data-xray-id')) {
+        inspectElement(target, false);
+      }
+    });
+    document.body.addEventListener('mouseleave', function() {
+      overlay.style.display = 'none';
+    });
+    document.body.addEventListener('click', function(e) {
+      const target = e.target;
+      if (target && target.getAttribute && target.getAttribute('data-xray-id')) {
+        e.preventDefault();
+        inspectElement(target, true);
+        window.parent.postMessage({
+          type: 'XRAY_NODE_CLICKED',
+          xrayId: target.getAttribute('data-xray-id')
+        }, '*');
+      }
+    });
+  });
+})();
+</script>`;
+
+  const hasHtmlShell = /<html[\s>]/i.test(source);
+  if (hasHtmlShell) {
+    if (/<\/body>/i.test(source)) {
+      return source.replace(/<\/body>/i, `${inspectorScript}</body>`);
+    }
+    return `${source}${inspectorScript}`;
+  }
+
+  return `<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 16px;
+    font-family: Inter, system-ui, -apple-system, sans-serif;
+    background: #0B0F19;
+    color: #E2E8F0;
+  }
+</style>
+</head>
+<body>
+${source}
+${inspectorScript}
+</body>
+</html>`;
+}
