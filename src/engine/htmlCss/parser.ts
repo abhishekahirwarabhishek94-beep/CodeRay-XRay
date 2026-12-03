@@ -210,6 +210,43 @@ export function parseHtmlDomTree(source: string): DomNodeSnapshot {
   return parseHtmlDomTreeWithDiagnostics(source).root;
 }
 
+export const SANDBOX_HTML_CSP = [
+  "default-src 'none'",
+  "script-src 'unsafe-inline'",
+  "style-src 'unsafe-inline'",
+  'img-src data: blob:',
+  'font-src data:',
+  'media-src data: blob:',
+  "connect-src 'none'",
+  "frame-src 'none'",
+  "child-src 'none'",
+  "object-src 'none'",
+  "form-action 'none'",
+  "base-uri 'none'",
+].join('; ');
+
+function buildCspMetaTag(): string {
+  return `<meta http-equiv="Content-Security-Policy" content="${SANDBOX_HTML_CSP}" />`;
+}
+
+function injectInspectorAndCspIntoHtmlShell(source: string, inspectorScript: string): string {
+  const cspMeta = buildCspMetaTag();
+  let output = source;
+
+  if (/<head[^>]*>/i.test(output)) {
+    output = output.replace(/<head[^>]*>/i, (match) => `${match}\n${cspMeta}`);
+  } else if (/<html[^>]*>/i.test(output)) {
+    output = output.replace(/<html[^>]*>/i, (match) => `${match}\n<head>${cspMeta}</head>`);
+  } else {
+    output = `${cspMeta}\n${output}`;
+  }
+
+  if (/<\/body>/i.test(output)) {
+    return output.replace(/<\/body>/i, `${inspectorScript}</body>`);
+  }
+  return `${output}${inspectorScript}`;
+}
+
 export function buildSandboxedHtmlSrcDoc(source: string): string {
   const inspectorScript = `
 <script>
@@ -358,16 +395,14 @@ export function buildSandboxedHtmlSrcDoc(source: string): string {
 
   const hasHtmlShell = /<html[\s>]/i.test(source);
   if (hasHtmlShell) {
-    if (/<\/body>/i.test(source)) {
-      return source.replace(/<\/body>/i, `${inspectorScript}</body>`);
-    }
-    return `${source}${inspectorScript}`;
+    return injectInspectorAndCspIntoHtmlShell(source, inspectorScript);
   }
 
   return `<!doctype html>
 <html>
 <head>
 <meta charset="utf-8" />
+${buildCspMetaTag()}
 <style>
   * { box-sizing: border-box; }
   body {
